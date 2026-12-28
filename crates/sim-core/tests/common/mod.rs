@@ -28,11 +28,7 @@ impl Default for SimpleTestController {
 
 impl SimpleTestController {
     pub fn new() -> Self {
-        let lane_offsets = std::array::from_fn(|i| match i % 3 {
-            0 => -1.0,
-            1 => 0.0,
-            _ => 1.0,
-        });
+        let lane_offsets = std::array::from_fn(|i| if i % 2 == 0 { -1.0 } else { 1.0 });
         Self { lane_offsets }
     }
 

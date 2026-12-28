@@ -34,7 +34,7 @@ Tanda `YA` berarti baris boleh bergantung pada kolom. Ketidaktergantungan `sim-c
 | Thread | Tanggung Jawab | Komunikasi Antar-Thread |
 | --- | --- | --- |
 | Main / Bevy Render Thread | Rendering 3D 60+ FPS, animasi rig/roda/flap, breakable physics visual, HUD telemetri, input pengguna. | Membaca snapshot `TelemetryFrame` terbaru via bounded channel / double buffer. |
-| Simulation Fixed-Step Loop | Menjalankan `sim-core` 60 Hz deterministik + inferensi Rust 15 pembalap RL + Race Control + Race Engineer AI. | Menerbitkan `TelemetryFrame` setiap tick; menerima perintah konfigurasi sesi. |
+| Simulation Fixed-Step Loop | Menjalankan `sim-core` 60 Hz deterministik + inferensi Rust 20 pembalap RL (policy sharing) + Race Control + Race Engineer AI. | Menerbitkan `TelemetryFrame` setiap tick; menerima perintah konfigurasi sesi. |
 | Commentary SLM & TTS Worker | Menjalankan Hype Classifier, generasi dialog SLM 0.5B–1.5B LoRA, dan sintesis Piper/Kokoro ONNX TTS. | Menerima ringkasan event via bounded queue (drop-oldest jika antrean penuh); mengirim buffer PCM ke Audio Worker. |
 | Audio Playback Worker | Mixing audio mesin prosedural, ambient sirkuit, efek tabrakan, dan antrean vokal komentator tanpa underrun. | Menerima PCM audio chunk via ring buffer lock-free. |
 
@@ -43,7 +43,7 @@ Tanda `YA` berarti baris boleh bergantung pada kolom. Ketidaktergantungan `sim-c
 1. **Fixed Timestep 60 Hz**: Seluruh logika fisika dan aturan balapan berjalan pada interval tetap `FIXED_DT = 1.0 / 60.0` detik (`0.016666... s`). Frame rendering Bevy yang berfluktuasi menggunakan akumulator waktu agar hasil fisika identik di berbagai perangkat keras macOS.
 2. **Sub-stepping Internal**: Untuk menjaga stabilitas tabrakan pada kecepatan tinggi (di atas 90 m/s) dan respon kerb agresif, `sim-core` membagi setiap tick 60 Hz menjadi sub-step fisika internal (baseline 4 sub-step per tick, ekuivalen `240 Hz`) menggunakan parameter dt tetap `FIXED_DT / SUBSTEPS`.
 3. **Seeded RNG**: Seluruh sumber keacakan (dinamika angin, intensitas hujan, variasi grip mikro, domain randomization reset) wajib menggunakan `ChaCha8Rng` dengan seed eksplisit yang disimpan di dalam state sesi sehingga balapan dapat di-replay bit-exact dari seed dan log input.
-4. **Koleksi Deterministik**: Struktur grid menggunakan array berukuran tetap `[CarState; 15]` dan pemetaan terurut menggunakan `BTreeMap` atau array terindeks. **Iterasi `HashMap` maupun `HashSet` dilarang keras di dalam komputasi fisika, pencatatan waktu, maupun Race Control.**
+4. **Koleksi Deterministik**: Struktur grid menggunakan array berukuran tetap `[CarRuntimeState; 20]` (dan `[CarTelemetry; 20]`, `[PitBox; 10]`) serta pemetaan terurut menggunakan `BTreeMap` atau array terindeks. Deteksi tabrakan antar-mobil mengiterasi seluruh **190 pasangan unik** (`20 * 19 / 2`) secara deterministik tanpa alokasi heap di dalam hot loop `step()`. **Iterasi `HashMap` maupun `HashSet` dilarang keras di dalam komputasi fisika, pencatatan waktu, maupun Race Control.**
 
 ## 3. Skema Kontrak Tunggal `TelemetryFrame`
 
@@ -59,7 +59,17 @@ Tanda `YA` berarti baris boleh bergantung pada kolom. Ketidaktergantungan `sim-c
 | `total_laps` | `u16` | Jumlah lap terjadwal balapan | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
 | `weather` | `WeatherTelemetry` | Struct cuaca real-time & radar | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` (hanya wetness/rain), `Race Engineer`, `TV Director`, `Komentator` |
 | `race_control` | `RaceControlTelemetry` | Struct status bendera & SC/VSC | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` (status aktif), `Race Engineer`, `TV Director`, `Komentator` |
-| `cars` | `[CarTelemetry; 15]` | Array tetap 15 mobil terindeks `car_id` | Seluruh modul sesuai pembatasan field di bagian 3.4 |
+| `cars` | `[CarTelemetry; 20]` | Array tetap 20 mobil terindeks `car_id` (`0..20`) | Seluruh modul sesuai pembatasan field di bagian 3.4 |
+| `pit_boxes` | `[PitBox; 10]` | Array tetap 10 kotak pit terindeks `team_id` (`0..10`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+
+### 3.1.1 `PitBox` (Per Tim)
+
+| Nama Field | Tipe Rust | Satuan / Rentang | Konsumen |
+| --- | --- | --- | --- |
+| `team_id` | `usize` | Indeks tim (`0..=9`) | `sim-core`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `s_m` | `f32` | Jarak centerline sepanjang pit lane (`m`) | `sim-core`, `Race Engineer`, `TV Director` |
+| `pos` | `[f32; 2]` | Koordinat dunia `(x, y)` kotak pit (`m`) | `sim-core`, `Bevy`, `TV Director` |
+| `occupied_by_car_id` | `Option<usize>` | `Some(car_id)` bila garasi/kotak pit sedang ditempati | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
 
 ### 3.2 `WeatherTelemetry`
 
@@ -90,9 +100,12 @@ Tanda `YA` berarti baris boleh bergantung pada kolom. Ketidaktergantungan `sim-c
 
 | Nama Field | Tipe Rust | Satuan / Rentang | Konsumen |
 | --- | --- | --- | --- |
-| `car_id` | `u8` | Indeks mobil (`0..=14`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
-| `team_id` | `u8` | Indeks tim (`0..=4`) | `sim-core`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
-| `position` | `u8` | Posisi balapan live (`1..=15`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `car_id` | `usize` | Indeks mobil (`0..=19`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `team_id` | `usize` | Indeks tim (`0..=9`) | `sim-core`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `teammate_car_id` | `usize` | Indeks rekan setim (`0..=19`, simetris, `!= car_id`) | `sim-core`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `car_number` | `u8` | Nomor mobil unik untuk seluruh 20 mobil | `sim-core`, `Bevy`, `TV Director`, `Komentator` |
+| `tcam_color` | `TCamColor` | Enum (`Primary` Hitam untuk Car #1, `Secondary` Kuning Stabilo untuk Car #2) | `sim-core`, `Bevy`, `TV Director` |
+| `position` | `u8` | Posisi balapan live (`1..=20`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
 | `lap` | `u16` | Nomor lap saat ini (`>= 1`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `Komentator` |
 | `sector` | `u8` | Sektor aktif (`1..=3`) | `sim-core`, `py-bridge`, `Bevy`, `TV Director`, `Komentator` |
 | `s_distance` | `f32` | Jarak sepanjang centerline sirkuit (`m`, `0.0..track_len`) | `sim-core`, `py-bridge`, `Race Engineer`, `TV Director` |
@@ -116,6 +129,8 @@ Tanda `YA` berarti baris boleh bergantung pada kolom. Ketidaktergantungan `sim-c
 | `gap_to_leader_sec` | `f32` | Selisih waktu terhadap P1 (`s`, `>= 0.0`) | `sim-core`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
 | `interval_ahead_sec` | `f32` | Selisih waktu terhadap mobil tepat di depan (`s`, `>= 0.0`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Race Engineer`, `TV Director`, `Komentator` |
 | `in_pit` | `bool` | `true` ketika mobil berada di dalam pit lane atau kotak pit | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `is_teammate_in_pit` | `bool` | `true` ketika rekan setim sedang berada di pit lane/kotak pit (kesiapan *double-stack*) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `blue_flag_active` | `bool` | `true` ketika *backmarker* didekati mobil lebih cepat di lap lebih depan dalam rentang `<= 1.2 detik` | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Race Engineer`, `TV Director`, `Komentator` |
 | `pit_stops` | `u8` | Total pit stop yang sudah diselesaikan | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
 | `damage_flags` | `u16` | Bitmask kerusakan (`0x01` sayap depan, `0x02` sayap belakang, `0x04` suspensi) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Race Engineer`, `TV Director`, `Komentator` |
 | `dnf` | `bool` | `true` apabila mobil tersingkir permanen | `sim-core`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
@@ -152,7 +167,7 @@ Tanda `YA` berarti baris boleh bergantung pada kolom. Ketidaktergantungan `sim-c
 
 | Sistem AI | Kontrak Input | Field Wajib Terverifikasi |
 | --- | --- | --- |
-| **RL Driver (15 Pembalap)** | `CarObservation` (terpisah dari `TelemetryFrame`) | Fitur relatif ego + `nearest_rivals`; **nol** koordinat absolut (`world_pos_xyz`, `world_yaw_rad`, `(x, y)` dilarang). |
+| **RL Driver (20 Pembalap)** | `CarObservation` (terpisah dari `TelemetryFrame`) | Fitur relatif ego + 11 sensor raycast ke batas lintasan & 19 lawan; **nol** koordinat absolut (`world_pos_xyz`, `world_yaw_rad`, `(x, y)` dilarang). |
 | **Race Engineer AI** | `TelemetryFrame` | `tyre_wear`, `tyre_temp_c`, `tyre_compound`, `fuel_kg`, `track_wetness`, `forecast_wetness` (1–5 lap), `gap_to_leader_sec`, `interval_ahead_sec`, `pit_stops`. |
 | **AI TV Director** | `TelemetryFrame` | `s_distance`, `position`, `interval_ahead_sec`, `speed_mps`, `drs_active`, `damage_flags`, `flags`, `world_pos_xyz`. |
 | **Duo Komentator AI** | `TelemetryFrame` | `lap`, `sector`, `track_limits_warnings`, `penalty_sec`, `dnf`, `in_pit`, `weather_condition`, `flags`. |
@@ -171,8 +186,8 @@ Struktur runtime yang diharapkan di bawah root `assets/`:
 | Subdirektori | Isi |
 | --- | --- |
 | `assets/tracks/<track_id>/` | File geometri `.glb`, definisi centerline/sektor/surface zone, dan metadata kamera statis. |
-| `assets/vehicles/` | Mesh `.glb` mobil F1 modular breakable, 15 tekstur livery, Safety Car, dan driver hybrid rig. |
+| `assets/vehicles/` | Mesh `.glb` mobil F1 modular breakable (budget LOD0 **20.000–30.000 tris/mobil**), **10 tekstur livery tim** (dipadukan dengan nomor mobil & warna T-Cam Hitam/Kuning Stabilo), Safety Car, dan driver hybrid rig. |
 | `assets/props/` | Starting lights, LED marshal, kerb/barrier modular, papan jarak pengereman, podium, piala, dan penonton instanced. |
-| `assets/models/rl/` | Bobot inferensi ringan untuk 15 kebijakan pembalap F1 (format biner ringkas terbaca langsung oleh Rust murni). |
+| `assets/models/rl/` | Bobot inferensi ringan berbasis *policy sharing* (4–6 arketipe kepribadian atau vektor parameter gaya balap) untuk 20 pembalap F1 (format biner ringkas terbaca langsung oleh Rust murni). |
 | `assets/models/director/` | Bobot model AI TV Director dan konfigurasi anti-jitter. |
 | `assets/models/commentary/` | Bobot SLM 0.5B–1.5B LoRA terkuantisasi, Hype Classifier, dan suara Piper/Kokoro ONNX TTS. |

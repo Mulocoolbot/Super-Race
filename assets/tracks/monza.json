@@ -495,8 +495,182 @@
         "y": 460.0,
         "elevation": 1.0
       }
+    ],
+    "pit_boxes": [
+      {
+        "team_id": 0,
+        "s_m": 5658.0,
+        "x": 12.5,
+        "y": -135.0,
+        "elevation": 0.0
+      },
+      {
+        "team_id": 1,
+        "s_m": 5703.0,
+        "x": 12.5,
+        "y": -90.0,
+        "elevation": 0.0
+      },
+      {
+        "team_id": 2,
+        "s_m": 5748.0,
+        "x": 12.5,
+        "y": -45.0,
+        "elevation": 0.0
+      },
+      {
+        "team_id": 3,
+        "s_m": 0.0,
+        "x": 12.5,
+        "y": 0.0,
+        "elevation": 0.0
+      },
+      {
+        "team_id": 4,
+        "s_m": 45.0,
+        "x": 12.5,
+        "y": 45.0,
+        "elevation": 0.1
+      },
+      {
+        "team_id": 5,
+        "s_m": 90.0,
+        "x": 12.5,
+        "y": 90.0,
+        "elevation": 0.2
+      },
+      {
+        "team_id": 6,
+        "s_m": 135.0,
+        "x": 12.5,
+        "y": 135.0,
+        "elevation": 0.3
+      },
+      {
+        "team_id": 7,
+        "s_m": 180.0,
+        "x": 12.5,
+        "y": 180.0,
+        "elevation": 0.4
+      },
+      {
+        "team_id": 8,
+        "s_m": 225.0,
+        "x": 12.5,
+        "y": 225.0,
+        "elevation": 0.53
+      },
+      {
+        "team_id": 9,
+        "s_m": 270.0,
+        "x": 12.5,
+        "y": 270.0,
+        "elevation": 0.66
+      }
     ]
   },
+  "grid_slots": [
+    {
+      "position": 1,
+      "s_m": 5780.0,
+      "lateral_offset_m": -2.2
+    },
+    {
+      "position": 2,
+      "s_m": 5772.0,
+      "lateral_offset_m": 2.2
+    },
+    {
+      "position": 3,
+      "s_m": 5764.0,
+      "lateral_offset_m": -2.2
+    },
+    {
+      "position": 4,
+      "s_m": 5756.0,
+      "lateral_offset_m": 2.2
+    },
+    {
+      "position": 5,
+      "s_m": 5748.0,
+      "lateral_offset_m": -2.2
+    },
+    {
+      "position": 6,
+      "s_m": 5740.0,
+      "lateral_offset_m": 2.2
+    },
+    {
+      "position": 7,
+      "s_m": 5732.0,
+      "lateral_offset_m": -2.2
+    },
+    {
+      "position": 8,
+      "s_m": 5724.0,
+      "lateral_offset_m": 2.2
+    },
+    {
+      "position": 9,
+      "s_m": 5716.0,
+      "lateral_offset_m": -2.2
+    },
+    {
+      "position": 10,
+      "s_m": 5708.0,
+      "lateral_offset_m": 2.2
+    },
+    {
+      "position": 11,
+      "s_m": 5700.0,
+      "lateral_offset_m": -2.2
+    },
+    {
+      "position": 12,
+      "s_m": 5692.0,
+      "lateral_offset_m": 2.2
+    },
+    {
+      "position": 13,
+      "s_m": 5684.0,
+      "lateral_offset_m": -2.2
+    },
+    {
+      "position": 14,
+      "s_m": 5676.0,
+      "lateral_offset_m": 2.2
+    },
+    {
+      "position": 15,
+      "s_m": 5668.0,
+      "lateral_offset_m": -2.2
+    },
+    {
+      "position": 16,
+      "s_m": 5660.0,
+      "lateral_offset_m": 2.2
+    },
+    {
+      "position": 17,
+      "s_m": 5652.0,
+      "lateral_offset_m": -2.2
+    },
+    {
+      "position": 18,
+      "s_m": 5644.0,
+      "lateral_offset_m": 2.2
+    },
+    {
+      "position": 19,
+      "s_m": 5636.0,
+      "lateral_offset_m": -2.2
+    },
+    {
+      "position": 20,
+      "s_m": 5628.0,
+      "lateral_offset_m": 2.2
+    }
+  ],
   "kerbs": [
     {
       "start_s_m": 595.0,

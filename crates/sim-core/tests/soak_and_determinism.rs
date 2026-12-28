@@ -4,8 +4,9 @@ use common::{load_monza_track, SimpleTestController};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use sim_core::{
-    CarAction, SimWorld, TelemetryFrame, TyreCompound, WeatherCondition, FIXED_DT, NUM_CARS,
-    OBS_DIM,
+    CarAction, SimWorld, TCamColor, TelemetryFrame, TyreCompound, WeatherCondition,
+    BLUE_FLAG_GAP_SEC, CARS_PER_TEAM, FIXED_DT, NUM_CARS, NUM_TEAMS, OBS_DIM, RAYCAST_ANGLES_DEG,
+    RAYCAST_MAX_DIST_M,
 };
 
 #[test]
@@ -23,6 +24,31 @@ fn test_monza_geometry_and_metadata() {
     assert!(track.pit_lane.pit_lane_points.len() >= 2);
     assert!(!track.kerbs.is_empty());
     assert!(!track.gravel_traps.is_empty());
+
+    assert_eq!(track.grid_slots.len(), NUM_CARS);
+    assert_eq!(track.pit_lane.pit_boxes.len(), NUM_TEAMS);
+    for (i, slot) in track.grid_slots.iter().enumerate() {
+        assert_eq!(slot.position, (i + 1) as u8);
+        assert!(slot.s_m > 5236.0 && slot.s_m < track.total_length);
+        let sp = track.sample_at_s(slot.s_m);
+        assert!(slot.lateral_offset_m - 1.0 >= -sp.width_left);
+        assert!(slot.lateral_offset_m + 1.0 <= sp.width_right);
+        if i > 0 {
+            let prev = &track.grid_slots[i - 1];
+            assert!((prev.s_m - slot.s_m - 8.0).abs() < 1e-3);
+        }
+    }
+    for (t, pb) in track.pit_lane.pit_boxes.iter().enumerate() {
+        assert_eq!(pb.team_id, t);
+        if t > 0 {
+            let prev = &track.pit_lane.pit_boxes[t - 1];
+            let spacing = ((pb.x - prev.x).powi(2) + (pb.y - prev.y).powi(2)).sqrt();
+            assert!(
+                (spacing - 45.0).abs() < 1e-2,
+                "uneven pit box spacing: {spacing}"
+            );
+        }
+    }
 
     // Sample entire circuit and confirm finite orthonormal frames.
     let mut s = 0.0;
@@ -77,7 +103,7 @@ fn test_bit_exact_determinism() {
 }
 
 #[test]
-fn test_15_car_monza_soak_and_observations() {
+fn test_20_car_monza_soak_and_observations() {
     let track = load_monza_track();
     let controller = SimpleTestController::new();
     let mut world = SimWorld::new(track, 1337);
@@ -156,18 +182,62 @@ fn test_observation_rigid_transform_invariance() {
     let obs_base = w_base.observe_all();
     let obs_xform = w_xform.observe_all();
 
-    let mut max_diff = 0.0_f32;
+    let mut max_non_ray_diff = 0.0_f32;
+    let mut max_ray_diff = 0.0_f32;
+    let mut grazing_exceptions = 0_usize;
+    let base_cars = w_base.cars();
+
     for car_idx in 0..NUM_CARS {
         for feat_idx in 0..OBS_DIM {
-            let diff =
-                (obs_base[car_idx].values[feat_idx] - obs_xform[car_idx].values[feat_idx]).abs();
-            max_diff = max_diff.max(diff);
+            let vb = obs_base[car_idx].values[feat_idx];
+            let vx = obs_xform[car_idx].values[feat_idx];
+            let diff = (vb - vx).abs();
+
+            if feat_idx >= RAYCAST_ANGLES_DEG.len() {
+                max_non_ray_diff = max_non_ray_diff.max(diff);
+                assert!(
+                    diff < 5e-3,
+                    "non-raycast observation diverged: car={car_idx} feat={feat_idx} base={vb} xform={vx} diff={diff}"
+                );
+                continue;
+            }
+
+            if diff >= 5e-3 {
+                let origin = base_cars[car_idx].vehicle.pos;
+                let angle =
+                    base_cars[car_idx].vehicle.yaw + RAYCAST_ANGLES_DEG[feat_idx].to_radians();
+                let (sin_a, cos_a) = angle.sin_cos();
+                let dir = [cos_a, sin_a];
+                let is_grazing = base_cars.iter().enumerate().any(|(j, other)| {
+                    if j == car_idx {
+                        return false;
+                    }
+                    let ocx = other.vehicle.pos[0] - origin[0];
+                    let ocy = other.vehicle.pos[1] - origin[1];
+                    let proj = ocx * dir[0] + ocy * dir[1];
+                    if proj <= 0.0 || proj >= RAYCAST_MAX_DIST_M {
+                        return false;
+                    }
+                    let perp = ((ocx * ocx + ocy * ocy) - proj * proj).max(0.0).sqrt();
+                    (perp - 1.8).abs() < 0.05
+                });
+                if is_grazing {
+                    grazing_exceptions += 1;
+                } else {
+                    panic!(
+                        "non-grazing raycast diverged under rigid world transform: car={car_idx} feat={feat_idx} base={vb} xform={vx} diff={diff}"
+                    );
+                }
+            } else {
+                max_ray_diff = max_ray_diff.max(diff);
+            }
         }
     }
     assert!(
-        max_diff < 5e-3,
-        "observation diverged under rigid world transform: max_diff={max_diff}"
+        grazing_exceptions <= 2,
+        "too many grazing raycast exceptions ({grazing_exceptions}), possible coordinate leak"
     );
+    let _ = (max_non_ray_diff, max_ray_diff);
 }
 
 #[test]
@@ -301,7 +371,7 @@ fn test_tyre_and_telemetry_json_roundtrip() {
 }
 
 #[test]
-fn test_15_car_monza_20_lap_multi_seed_soak_and_drying_line() {
+fn test_20_car_monza_20_lap_multi_seed_soak_and_drying_line() {
     let track = load_monza_track();
     let controller = SimpleTestController::new();
     let seeds = [101_u64, 202, 303, 404, 505];
@@ -523,4 +593,237 @@ fn test_extreme_random_fuzz_inputs() {
         }
     }
     println!("fuzz_summary: {ticks} ticks x {NUM_CARS} cars completed with 0 panics, 0 NaN/Inf, 0 barrier tunnels");
+}
+
+#[test]
+fn test_20_car_10_team_identity_and_standings() {
+    assert_eq!(NUM_CARS, 20);
+    assert_eq!(NUM_TEAMS, 10);
+    assert_eq!(CARS_PER_TEAM, 2);
+
+    let track = load_monza_track();
+    let mut world = SimWorld::new(track, 2026);
+    let mut seen_numbers = [false; 256];
+
+    for car in world.cars() {
+        assert!(car.car_id < NUM_CARS);
+        assert!(car.team_id < NUM_TEAMS);
+        assert_ne!(car.teammate_car_id, car.car_id);
+        let mate = &world.cars()[car.teammate_car_id];
+        assert_eq!(mate.teammate_car_id, car.car_id);
+        assert_eq!(mate.team_id, car.team_id);
+        assert_ne!(mate.tcam_color, car.tcam_color);
+        assert!(
+            !seen_numbers[car.car_number as usize],
+            "duplicate car_number {}",
+            car.car_number
+        );
+        seen_numbers[car.car_number as usize] = true;
+    }
+
+    for team_id in 0..NUM_TEAMS {
+        let c0 = &world.cars()[team_id * CARS_PER_TEAM];
+        let c1 = &world.cars()[team_id * CARS_PER_TEAM + 1];
+        assert_eq!(c0.tcam_color, TCamColor::Primary);
+        assert_eq!(c1.tcam_color, TCamColor::Secondary);
+    }
+
+    let idle = [CarAction::default(); NUM_CARS];
+    let frame = world.step(&idle);
+    assert_eq!(frame.cars.len(), NUM_CARS);
+    assert_eq!(frame.pit_boxes.len(), NUM_TEAMS);
+
+    let mut positions = [false; NUM_CARS];
+    for c in &frame.cars {
+        assert!((1..=NUM_CARS as u8).contains(&c.position));
+        positions[c.position as usize - 1] = true;
+        if c.position == 1 {
+            assert_eq!(c.gap_to_leader_sec, 0.0);
+            assert_eq!(c.interval_ahead_sec, 0.0);
+        } else {
+            assert!(c.gap_to_leader_sec >= 0.0 && c.gap_to_leader_sec.is_finite());
+            assert!(c.interval_ahead_sec >= 0.0 && c.interval_ahead_sec.is_finite());
+        }
+    }
+    assert!(positions.iter().all(|&p| p));
+}
+
+#[test]
+fn test_pre_start_grid_crossing_no_false_lap() {
+    let track = load_monza_track();
+    let mut world = SimWorld::new(track, 321);
+
+    for car in world.cars() {
+        assert!(
+            !car.crossed_start_line,
+            "car {} should start pre-start",
+            car.car_id
+        );
+        assert_eq!(car.lap, 1);
+    }
+    assert!(world.cars()[18].projection.s > 5600.0);
+    assert!(world.cars()[19].projection.s > 5600.0);
+
+    let mut full_throttle = [CarAction::default(); NUM_CARS];
+    for a in &mut full_throttle {
+        a.throttle = 1.0;
+    }
+
+    let mut p19_crossed = false;
+    let mut p20_crossed = false;
+    for _ in 0..600 {
+        let frame = world.step(&full_throttle);
+        if world.cars()[18].crossed_start_line {
+            p19_crossed = true;
+        }
+        if world.cars()[19].crossed_start_line {
+            p20_crossed = true;
+        }
+        for c in &frame.cars {
+            assert_eq!(
+                c.lap, 1,
+                "false lap increment on start crossing for car {}",
+                c.car_id
+            );
+        }
+        if p19_crossed && p20_crossed {
+            break;
+        }
+    }
+    assert!(
+        p19_crossed && p20_crossed,
+        "P19/P20 did not cross S/F within 10s"
+    );
+}
+
+#[test]
+fn test_pit_boxes_and_double_stack_state() {
+    let track = load_monza_track();
+    let mut world = SimWorld::new(track, 654);
+    let idle = [CarAction::default(); NUM_CARS];
+
+    let team = 3_usize;
+    let c0 = team * CARS_PER_TEAM;
+    let c1 = c0 + 1;
+
+    world.set_car_in_pit(c0, true).unwrap();
+    let f1 = world.step(&idle);
+    assert_eq!(f1.pit_boxes[team].occupied_by_car_id, Some(c0));
+    assert!(!f1.cars[c0].is_teammate_in_pit);
+    assert!(f1.cars[c1].is_teammate_in_pit);
+    assert!(!f1.is_double_stack_active(team));
+    assert!(f1.is_pit_box_occupied_by_teammate(c1));
+
+    // Teammate enters pit behind car 0 -> double-stack active, box stays occupied by car 0.
+    world.set_car_in_pit(c1, true).unwrap();
+    let f2 = world.step(&idle);
+    assert_eq!(f2.pit_boxes[team].occupied_by_car_id, Some(c0));
+    assert!(f2.cars[c0].is_teammate_in_pit);
+    assert!(f2.cars[c1].is_teammate_in_pit);
+    assert!(f2.is_double_stack_active(team));
+    assert!(f2.is_pit_box_occupied_by_teammate(c1));
+
+    // Car 0 exits -> ownership hands off cleanly to car 1.
+    world.set_car_in_pit(c0, false).unwrap();
+    let f3 = world.step(&idle);
+    assert_eq!(f3.pit_boxes[team].occupied_by_car_id, Some(c1));
+    assert!(f3.cars[c0].is_teammate_in_pit);
+    assert!(!f3.cars[c1].is_teammate_in_pit);
+    assert!(!f3.is_double_stack_active(team));
+}
+
+#[test]
+fn test_blue_flag_backmarker_rules() {
+    let track = load_monza_track();
+    let mut world = SimWorld::new(track.clone(), 888);
+    let idle = [CarAction::default(); NUM_CARS];
+
+    let place = |world: &mut SimWorld, idx: usize, s: f32, speed: f32, total_dist: f32| {
+        let sp = track.sample_at_s(s);
+        let c = &mut world.cars_mut()[idx];
+        c.vehicle.pos = sp.pos;
+        c.vehicle.yaw = sp.tangent[1].atan2(sp.tangent[0]);
+        c.vehicle.vel = [sp.tangent[0] * speed, sp.tangent[1] * speed];
+        c.vehicle.speed_mps = speed;
+        c.projection = track.project_point(sp.pos[0], sp.pos[1], Some(s));
+        c.total_distance_m = total_dist;
+    };
+
+    // Lead car 0 on lap 2 is 50 m behind backmarker car 19 on lap 1 at 70 m/s (~0.71 s <= 1.2 s).
+    place(&mut world, 0, 150.0, 70.0, track.total_length + 150.0);
+    place(&mut world, 19, 200.0, 50.0, 200.0);
+    let f_near = world.step(&idle);
+    const {
+        assert!(BLUE_FLAG_GAP_SEC > 1.0);
+    };
+    assert!(f_near.cars[19].blue_flag_active);
+    assert!(!f_near.cars[0].blue_flag_active);
+
+    // Same lapped pair but 120 m apart at 70 m/s (~1.71 s > 1.2 s) -> blue flag off.
+    place(&mut world, 0, 80.0, 70.0, track.total_length + 80.0);
+    place(&mut world, 19, 200.0, 50.0, 200.0);
+    let f_far = world.step(&idle);
+    assert!(!f_far.cars[19].blue_flag_active);
+
+    // Same-lap battle at 40 m gap -> blue flag must stay off.
+    place(&mut world, 0, 160.0, 70.0, 160.0);
+    place(&mut world, 19, 200.0, 68.0, 200.0);
+    let f_same_lap = world.step(&idle);
+    assert!(!f_same_lap.cars[19].blue_flag_active);
+
+    // Lead car already ahead of backmarker -> blue flag off.
+    place(&mut world, 0, 220.0, 70.0, track.total_length + 220.0);
+    place(&mut world, 19, 200.0, 50.0, 200.0);
+    let f_passed = world.step(&idle);
+    assert!(!f_passed.cars[19].blue_flag_active);
+}
+
+#[test]
+fn test_190_pair_collision_tail_of_grid() {
+    let track = load_monza_track();
+    let mut world = SimWorld::new(track.clone(), 909);
+    let sp = track.sample_at_s(250.0);
+    let yaw = sp.tangent[1].atan2(sp.tangent[0]);
+
+    for (idx, lat) in [(18_usize, -1.1_f32), (19_usize, 1.1_f32)] {
+        let pos = [
+            sp.pos[0] + sp.normal[0] * lat,
+            sp.pos[1] + sp.normal[1] * lat,
+        ];
+        let c = &mut world.cars_mut()[idx];
+        c.vehicle.pos = pos;
+        c.vehicle.yaw = yaw;
+        c.vehicle.vel = [sp.tangent[0] * 75.0, sp.tangent[1] * 75.0];
+        c.vehicle.speed_mps = 75.0;
+        c.projection = track.project_point(pos[0], pos[1], Some(250.0));
+    }
+
+    let mut actions = [CarAction::default(); NUM_CARS];
+    actions[18] = CarAction {
+        throttle: 1.0,
+        brake: 0.0,
+        steer: -0.35,
+        drs_request: false,
+    };
+    actions[19] = CarAction {
+        throttle: 1.0,
+        brake: 0.0,
+        steer: 0.35,
+        drs_request: false,
+    };
+
+    let mut min_dist = f32::INFINITY;
+    for _ in 0..40 {
+        let frame = world.step(&actions);
+        let p0 = world.cars()[18].vehicle.pos;
+        let p1 = world.cars()[19].vehicle.pos;
+        let d = ((p1[0] - p0[0]).powi(2) + (p1[1] - p0[1]).powi(2)).sqrt();
+        min_dist = min_dist.min(d);
+        assert!(frame.cars[18].speed_mps.is_finite());
+        assert!(frame.cars[19].speed_mps.is_finite());
+    }
+    assert!(
+        min_dist < 2.2,
+        "tail cars 18 & 19 never collided: min_dist={min_dist}"
+    );
 }

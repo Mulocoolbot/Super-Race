@@ -6,7 +6,7 @@ use common::{load_monza_track, SimpleTestController};
 use sim_core::{CarAction, SimWorld, NUM_CARS};
 
 #[test]
-fn throughput_benchmark_15_cars() {
+fn throughput_benchmark_20_cars() {
     let track = load_monza_track();
     let controller = SimpleTestController::new();
 
@@ -51,8 +51,8 @@ fn throughput_benchmark_15_cars() {
 
     if cfg!(not(debug_assertions)) {
         assert!(
-            ms_per_step < 0.5,
-            "release simulation exceeded 0.5 ms/step target: {ms_per_step:.4} ms/step"
+            ms_per_step < 0.75,
+            "release simulation exceeded 0.75 ms/step target: {ms_per_step:.4} ms/step"
         );
     } else {
         assert!(

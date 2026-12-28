@@ -37,7 +37,7 @@ Meskipun tersedia secara lokal di `.agent/skills/`, direktori skill berikut **di
 
 ### Skill Terbatas (Hanya Non-ML Scope)
 
-- `.agent/skills/disciplines/ai-behavior-trees-utility-ai` dan `.agent/skills/disciplines/game-ai`: **dilarang** digunakan untuk keempat sistem ML wajib (15 Pembalap F1 RL, Race Engineer AI, AI TV Director, Duo Komentator AI). Pola klasik/waypoint hanya diizinkan untuk Safety Car, navigasi masuk/keluar kotak pit, dan test harness di dalam `tests/`.
+- `.agent/skills/disciplines/ai-behavior-trees-utility-ai` dan `.agent/skills/disciplines/game-ai`: **dilarang** digunakan untuk keempat sistem ML wajib (20 Pembalap F1 RL, Race Engineer AI, AI TV Director, Duo Komentator AI). Pola klasik/waypoint hanya diizinkan untuk Safety Car, navigasi masuk/keluar kotak pit, dan test harness di dalam `tests/`.
 
 ### Skill Diizinkan (Tunduk pada Dokumen Ini)
 
@@ -48,12 +48,13 @@ Meskipun tersedia secara lokal di `.agent/skills/`, direktori skill berikut **di
 
 Seluruh agen cerdas dalam produk akhir wajib berbasis pembelajaran mesin sesuai spesifikasi berikut:
 
-1. **15 Pembalap F1 (Deep RL)**:
-   - Wajib dilatih menggunakan PPO atau SAC melalui `py-bridge` terhadap `sim-core`.
-   - Hanya boleh menerima **observasi relatif** (dilarang memasukkan koordinat absolut dunia `(x, y)` atau `(x, y, z)` ke dalam vektor observasi).
+1. **20 Pembalap F1 / 10 Tim Resmi (Deep RL — Policy Sharing)**:
+   - Wajib dilatih menggunakan PPO atau SAC melalui `py-bridge` terhadap `sim-core` (grid 20 mobil, 10 tim, 2 pembalap per tim, dibedakan melalui `car_number` dan warna T-Cam Hitam/Kuning Stabilo).
+   - Hanya boleh menerima **observasi relatif** (dilarang memasukkan koordinat absolut dunia `(x, y)` atau `(x, y, z)` maupun jarak `s` absolut mentah ke dalam vektor observasi).
    - Wajib dilatih dengan domain randomization cuaca (`Clear`, `Overcast`, `LightRain`, `HeavyRain`, serta variasi `track_wetness`).
-   - Wajib memiliki profil reward berbeda per pembalap (agresif, konsisten, hemat ban) agar perilaku grid beragam.
-   - Wajib dieksekusi di runtime Rust menggunakan inferensi forward-pass murni dengan anggaran latensi `< 1 ms/frame` untuk seluruh 15 mobil.
+   - Wajib menerapkan strategi *policy sharing* dengan **4–6 arketipe kepribadian** (*late-braker*, *tyre whisperer*, *wet specialist*, *defensive*, *aggressive overtaker*, *consistent metronome*) atau vektor parameter gaya balap sebagai input tambahan agar perilaku 20 pembalap beragam tanpa melatih 20 jaringan saraf terpisah dari nol.
+   - Wajib dieksekusi di runtime Rust menggunakan inferensi forward-pass murni dengan anggaran latensi `< 1 ms/frame` untuk seluruh 20 mobil.
+   - Aset 3D kendaraan menggunakan **10 tekstur livery tim** (dikombinasikan dengan nomor mobil dan warna T-Cam) dengan batas poligon LOD0 **20.000–30.000 tris per mobil** untuk menjaga kestabilan 60 FPS pada 20 mobil simultan.
 2. **Race Engineer AI**:
    - Wajib berbasis model keputusan dan radar cuaca probabilistik 3–5 lap ke depan untuk menentukan waktu pit stop, undercut/overcut, dan pemilihan kompon ban.
 3. **AI TV Director**:

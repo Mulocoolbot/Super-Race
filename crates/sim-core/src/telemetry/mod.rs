@@ -3,8 +3,23 @@ use serde::{Deserialize, Serialize};
 use crate::track::SurfaceZone;
 use crate::tyres::TyreCompound;
 use crate::weather::WeatherCondition;
+use crate::{NUM_CARS, NUM_TEAMS};
 
-pub const TELEMETRY_NUM_CARS: usize = 15;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TCamColor {
+    /// Car #1 of a team (black T-Cam).
+    Primary,
+    /// Car #2 of a team (fluorescent yellow T-Cam).
+    Secondary,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PitBox {
+    pub team_id: usize,
+    pub s_m: f32,
+    pub pos: [f32; 2],
+    pub occupied_by_car_id: Option<usize>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SessionPhase {
@@ -84,8 +99,11 @@ impl Default for RaceControlTelemetry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CarTelemetry {
-    pub car_id: u8,
-    pub team_id: u8,
+    pub car_id: usize,
+    pub team_id: usize,
+    pub teammate_car_id: usize,
+    pub car_number: u8,
+    pub tcam_color: TCamColor,
     pub position: u8,
     pub lap: u16,
     pub sector: u8,
@@ -110,6 +128,8 @@ pub struct CarTelemetry {
     pub gap_to_leader_sec: f32,
     pub interval_ahead_sec: f32,
     pub in_pit: bool,
+    pub is_teammate_in_pit: bool,
+    pub blue_flag_active: bool,
     pub pit_stops: u8,
     pub damage_flags: u16,
     pub dnf: bool,
@@ -127,5 +147,31 @@ pub struct TelemetryFrame {
     pub total_laps: u16,
     pub weather: WeatherTelemetry,
     pub race_control: RaceControlTelemetry,
-    pub cars: [CarTelemetry; TELEMETRY_NUM_CARS],
+    pub cars: [CarTelemetry; NUM_CARS],
+    pub pit_boxes: [PitBox; NUM_TEAMS],
+}
+
+impl TelemetryFrame {
+    pub fn is_double_stack_active(&self, team_id: usize) -> bool {
+        if team_id >= NUM_TEAMS {
+            return false;
+        }
+        let mut active_in_pit = 0_usize;
+        for car in &self.cars {
+            if car.team_id == team_id && car.in_pit && !car.dnf {
+                active_in_pit += 1;
+            }
+        }
+        active_in_pit >= 2
+    }
+
+    pub fn is_pit_box_occupied_by_teammate(&self, car_id: usize) -> bool {
+        let Some(car) = self.cars.get(car_id) else {
+            return false;
+        };
+        let Some(pit_box) = self.pit_boxes.get(car.team_id) else {
+            return false;
+        };
+        pit_box.occupied_by_car_id == Some(car.teammate_car_id)
+    }
 }

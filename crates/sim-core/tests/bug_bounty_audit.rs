@@ -3,9 +3,11 @@ mod common;
 use std::path::Path;
 
 use common::{load_monza_track, SimpleTestController};
+use sim_core::physics::CAR_HALF_LENGTH;
 use sim_core::{
-    load_track_from_path, load_track_from_str, CarAction, SimError, SimWorld, SurfaceZone, Track,
-    TrackData, TyreCompound, TyreState, VehicleState, WeatherState, DEFAULT_FUEL_KG, NUM_CARS,
+    load_track_from_path, load_track_from_str, CarAction, SimError, SimWorld, SurfaceZone,
+    TCamColor, Track, TrackData, TyreCompound, TyreState, VehicleState, WeatherState,
+    CARS_PER_TEAM, DEFAULT_FUEL_KG, NUM_CARS, NUM_TEAMS,
 };
 
 #[test]
@@ -587,6 +589,27 @@ fn repro_bug6_determinism_3600_ticks_and_hash_completeness() {
         h_after_drs, h_after_mask,
         "state_hash missed sectors_visited_mask mutation"
     );
+
+    w1.pit_boxes_mut()[0].occupied_by_car_id = Some(0);
+    let h_after_pit = w1.state_hash();
+    assert_ne!(
+        h_after_mask, h_after_pit,
+        "state_hash missed pit_boxes occupancy mutation"
+    );
+
+    w1.cars_mut()[0].blue_flag_active = !w1.cars()[0].blue_flag_active;
+    let h_after_blue = w1.state_hash();
+    assert_ne!(
+        h_after_pit, h_after_blue,
+        "state_hash missed blue_flag_active mutation"
+    );
+
+    w1.cars_mut()[0].crossed_start_line = !w1.cars()[0].crossed_start_line;
+    let h_after_crossed = w1.state_hash();
+    assert_ne!(
+        h_after_blue, h_after_crossed,
+        "state_hash missed crossed_start_line mutation"
+    );
 }
 
 #[test]
@@ -609,7 +632,36 @@ fn repro_bug7_track_loader_security_and_oom_guard() {
     let nan_json = r#"{"name":"Bad","control_points":[{"x":NaN,"y":0,"elevation":0,"width_left":5,"width_right":5,"barrier_offset_left":10,"barrier_offset_right":10}]}"#;
     assert!(load_track_from_str(nan_json).is_err());
 
-    // Finite base data helper.
+    // Finite base data helper with NUM_CARS valid grid slots and NUM_TEAMS valid pit boxes.
+    let grid_slots: Vec<serde_json::Value> = (0..NUM_CARS)
+        .map(|i| {
+            let s_m = 620.0 - i as f32 * 8.0;
+            let lat = if i % 2 == 0 { -2.2 } else { 2.2 };
+            serde_json::json!({
+                "position": i + 1,
+                "s_m": s_m,
+                "lateral_offset_m": lat
+            })
+        })
+        .collect();
+    let pit_boxes: Vec<serde_json::Value> = (0..NUM_TEAMS)
+        .map(|t| {
+            let y = -36.0 + t as f32 * 12.0;
+            let s_m = if t < 3 {
+                590.0 + t as f32 * 12.0
+            } else {
+                (t - 3) as f32 * 12.0
+            };
+            serde_json::json!({
+                "team_id": t,
+                "s_m": s_m,
+                "x": 10.0,
+                "y": y,
+                "elevation": 0.0
+            })
+        })
+        .collect();
+
     let base_json = serde_json::json!({
         "name": "Test Circuit",
         "control_points": [
@@ -628,14 +680,58 @@ fn repro_bug7_track_loader_security_and_oom_guard() {
         ],
         "pit_lane": {
             "pit_entry_s_m": 520.0,
-            "pit_exit_s_m": 80.0,
+            "pit_exit_s_m": 110.0,
             "pit_speed_limit_mps": 22.0,
             "pit_lane_points": [
                 {"x": 10.0, "y": -40.0, "elevation": 0.0},
                 {"x": 10.0, "y": 80.0, "elevation": 0.0}
-            ]
-        }
+            ],
+            "pit_boxes": pit_boxes
+        },
+        "grid_slots": grid_slots
     });
+
+    // < 20 grid slots and < 10 pit boxes must be rejected.
+    let mut less_grid = base_json.clone();
+    less_grid["grid_slots"].as_array_mut().unwrap().pop();
+    assert!(matches!(
+        load_track_from_str(&less_grid.to_string()),
+        Err(SimError::InvalidTrack(_))
+    ));
+    let mut less_pit = base_json.clone();
+    less_pit["pit_lane"]["pit_boxes"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    assert!(matches!(
+        load_track_from_str(&less_pit.to_string()),
+        Err(SimError::InvalidTrack(_))
+    ));
+
+    // Overlapping grid slots and overlapping/out-of-lane pit boxes must be rejected.
+    let mut overlap_grid = base_json.clone();
+    overlap_grid["grid_slots"][1]["s_m"] = overlap_grid["grid_slots"][0]["s_m"].clone();
+    overlap_grid["grid_slots"][1]["lateral_offset_m"] =
+        overlap_grid["grid_slots"][0]["lateral_offset_m"].clone();
+    assert!(matches!(
+        load_track_from_str(&overlap_grid.to_string()),
+        Err(SimError::InvalidTrack(_))
+    ));
+    let mut overlap_pit = base_json.clone();
+    overlap_pit["pit_lane"]["pit_boxes"][1]["x"] =
+        overlap_pit["pit_lane"]["pit_boxes"][0]["x"].clone();
+    overlap_pit["pit_lane"]["pit_boxes"][1]["y"] =
+        overlap_pit["pit_lane"]["pit_boxes"][0]["y"].clone();
+    assert!(matches!(
+        load_track_from_str(&overlap_pit.to_string()),
+        Err(SimError::InvalidTrack(_))
+    ));
+    let mut oob_pit = base_json.clone();
+    oob_pit["pit_lane"]["pit_boxes"][0]["s_m"] = serde_json::json!(280.0);
+    assert!(matches!(
+        load_track_from_str(&oob_pit.to_string()),
+        Err(SimError::InvalidTrack(_))
+    ));
 
     // < 8 control points.
     let mut less_cp = base_json.clone();
@@ -683,4 +779,402 @@ fn repro_bug7_track_loader_security_and_oom_guard() {
         Track::from_data(huge_data),
         Err(SimError::InvalidTrack(_))
     ));
+}
+
+fn monza_json_value() -> serde_json::Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates dir")
+        .parent()
+        .expect("workspace root")
+        .join("assets")
+        .join("tracks")
+        .join("monza.json");
+    let raw = std::fs::read_to_string(path).expect("read monza.json");
+    serde_json::from_str(&raw).expect("parse monza.json")
+}
+
+#[test]
+fn audit_sprint15_grid_spawn_and_p19_p20_start_crossing() {
+    let track = load_monza_track();
+    let len = track.total_length;
+    let mut world = SimWorld::new(track, 2026);
+
+    assert!(world.cars()[18].projection.s > 5600.0 && world.cars()[18].projection.s < len);
+    assert!(world.cars()[19].projection.s > 5600.0 && world.cars()[19].projection.s < len);
+    for car in world.cars() {
+        assert!(
+            !car.crossed_start_line,
+            "car {} should start pre-start",
+            car.car_id
+        );
+        assert_eq!(car.lap, 1);
+    }
+
+    let mut min_dist = f32::INFINITY;
+    for i in 0..NUM_CARS {
+        for j in (i + 1)..NUM_CARS {
+            let pi = world.cars()[i].vehicle.pos;
+            let pj = world.cars()[j].vehicle.pos;
+            let d = ((pj[0] - pi[0]).powi(2) + (pj[1] - pi[1]).powi(2)).sqrt();
+            min_dist = min_dist.min(d);
+        }
+    }
+    assert!(
+        min_dist > 2.0 * CAR_HALF_LENGTH,
+        "tick-0 spawn clearance too small: min_dist={min_dist:.3}m"
+    );
+
+    let mut full_throttle = [CarAction::default(); NUM_CARS];
+    for a in &mut full_throttle {
+        a.throttle = 1.0;
+    }
+
+    // First frame must have zero spontaneous collisions or damage.
+    let f1 = world.step(&full_throttle);
+    for c in &f1.cars {
+        assert_eq!(
+            c.damage_flags, 0,
+            "spontaneous frame-1 damage on car {}",
+            c.car_id
+        );
+        assert_eq!(c.lap, 1);
+    }
+
+    // Run 5 full seconds (300 ticks) plus up to 450 ticks total until all 20 cars cross S/F.
+    for tick in 2..=450 {
+        let frame = world.step(&full_throttle);
+        for c in &frame.cars {
+            assert_eq!(
+                c.lap, 1,
+                "false +1 lap on start crossing at tick {tick} for car {}",
+                c.car_id
+            );
+        }
+        if tick == 300 {
+            assert!(world.cars()[0].crossed_start_line);
+        }
+        if world.cars().iter().all(|c| c.crossed_start_line) && tick >= 300 {
+            break;
+        }
+    }
+
+    for car in world.cars() {
+        assert!(
+            car.crossed_start_line,
+            "car {} did not cross S/F within 450 ticks",
+            car.car_id
+        );
+        assert_eq!(car.lap, 1);
+    }
+}
+
+#[test]
+fn audit_sprint15_grid_hairpin_overlap_validator() {
+    let mut v = monza_json_value();
+    let track = load_monza_track();
+    // Place P1 and P2 on opposite sides of the hairpin chicane curve (tangent_dot < 0)
+    // with ds >= 15 m, lateral_offset == 0, but 2D Euclidean distance < 5.30 m (2 * CAR_HALF_LENGTH).
+    let mut found = None;
+    let mut s1 = 600.0_f32;
+    while s1 < 740.0 {
+        let p1 = track.sample_at_s(s1);
+        let mut s2 = s1 + 15.0;
+        while s2 < 760.0 {
+            let p2 = track.sample_at_s(s2);
+            let dist = ((p2.pos[0] - p1.pos[0]).powi(2) + (p2.pos[1] - p1.pos[1]).powi(2)).sqrt();
+            let dot = p1.tangent[0] * p2.tangent[0] + p1.tangent[1] * p2.tangent[1];
+            if (2.6..2.0 * CAR_HALF_LENGTH).contains(&dist) && dot < 0.5 {
+                found = Some((s1, s2, dist, dot));
+                break;
+            }
+            s2 += 1.0;
+        }
+        if found.is_some() {
+            break;
+        }
+        s1 += 1.0;
+    }
+
+    // If Monza's smoothed spline curve is wider than 5.3 m, construct a tight hairpin track directly.
+    let mut tight_json = v.clone();
+    if let Some((a, b, _dist, _dot)) = found {
+        tight_json["grid_slots"][0] =
+            serde_json::json!({"position": 1, "s_m": a, "lateral_offset_m": 0.0});
+        tight_json["grid_slots"][1] =
+            serde_json::json!({"position": 2, "s_m": b, "lateral_offset_m": 0.0});
+    } else {
+        let pit_boxes: Vec<serde_json::Value> = (0..NUM_TEAMS)
+            .map(|t| {
+                serde_json::json!({
+                    "team_id": t,
+                    "s_m": 100.0 + t as f32 * 8.0,
+                    "x": 12.0,
+                    "y": -40.0 + t as f32 * 8.0,
+                    "elevation": 0.0
+                })
+            })
+            .collect();
+        let grid_slots: Vec<serde_json::Value> = (0..NUM_CARS)
+            .map(|i| {
+                serde_json::json!({
+                    "position": i + 1,
+                    "s_m": 320.0 + i as f32 * 8.0,
+                    "lateral_offset_m": if i % 2 == 0 { -2.2 } else { 2.2 }
+                })
+            })
+            .collect();
+        tight_json = serde_json::json!({
+            "name": "Tight Hairpin Audit",
+            "control_points": [
+                {"x": 0.0, "y": 0.0, "elevation": 0.0, "width_left": 6.0, "width_right": 6.0, "barrier_offset_left": 14.0, "barrier_offset_right": 14.0},
+                {"x": 0.0, "y": 150.0, "elevation": 0.0, "width_left": 6.0, "width_right": 6.0, "barrier_offset_left": 14.0, "barrier_offset_right": 14.0},
+                {"x": 4.2, "y": 165.0, "elevation": 0.0, "width_left": 6.0, "width_right": 6.0, "barrier_offset_left": 14.0, "barrier_offset_right": 14.0},
+                {"x": 4.2, "y": 150.0, "elevation": 0.0, "width_left": 6.0, "width_right": 6.0, "barrier_offset_left": 14.0, "barrier_offset_right": 14.0},
+                {"x": 100.0, "y": 0.0, "elevation": 0.0, "width_left": 6.0, "width_right": 6.0, "barrier_offset_left": 14.0, "barrier_offset_right": 14.0},
+                {"x": 100.0, "y": -150.0, "elevation": 0.0, "width_left": 6.0, "width_right": 6.0, "barrier_offset_left": 14.0, "barrier_offset_right": 14.0},
+                {"x": 0.0, "y": -150.0, "elevation": 0.0, "width_left": 6.0, "width_right": 6.0, "barrier_offset_left": 14.0, "barrier_offset_right": 14.0},
+                {"x": 0.0, "y": -80.0, "elevation": 0.0, "width_left": 6.0, "width_right": 6.0, "barrier_offset_left": 14.0, "barrier_offset_right": 14.0}
+            ],
+            "sector_splits_m": [200.0, 420.0],
+            "drs_zones": [],
+            "pit_lane": {
+                "pit_entry_s_m": 80.0,
+                "pit_exit_s_m": 200.0,
+                "pit_speed_limit_mps": 22.0,
+                "pit_lane_points": [
+                    {"x": 12.0, "y": -50.0, "elevation": 0.0},
+                    {"x": 12.0, "y": 50.0, "elevation": 0.0}
+                ],
+                "pit_boxes": pit_boxes
+            },
+            "grid_slots": grid_slots
+        });
+        let tight_track = load_track_from_str(&tight_json.to_string()).expect("load tight hairpin");
+        let mut s_a = 135.0_f32;
+        let mut placed = false;
+        while s_a < 185.0 && !placed {
+            let pa = tight_track.sample_at_s(s_a);
+            let mut s_b = s_a + 15.0;
+            while s_b < 210.0 {
+                let pb = tight_track.sample_at_s(s_b);
+                let dist =
+                    ((pb.pos[0] - pa.pos[0]).powi(2) + (pb.pos[1] - pa.pos[1]).powi(2)).sqrt();
+                let dot = pa.tangent[0] * pb.tangent[0] + pa.tangent[1] * pb.tangent[1];
+                if (2.6..2.0 * CAR_HALF_LENGTH).contains(&dist) && dot < 0.85 {
+                    tight_json["grid_slots"][0] =
+                        serde_json::json!({"position": 1, "s_m": s_a, "lateral_offset_m": 0.0});
+                    tight_json["grid_slots"][1] =
+                        serde_json::json!({"position": 2, "s_m": s_b, "lateral_offset_m": 0.0});
+                    placed = true;
+                    break;
+                }
+                s_b += 0.5;
+            }
+            s_a += 0.5;
+        }
+        assert!(placed, "failed to synthesize opposing-tangent hairpin pair");
+    }
+
+    let _ = &mut v;
+    assert!(
+        matches!(
+            load_track_from_str(&tight_json.to_string()),
+            Err(SimError::InvalidTrack(_))
+        ),
+        "validator allowed overlapping hairpin grid slots with opposing tangents and dist < 2*CAR_HALF_LENGTH"
+    );
+}
+
+#[test]
+fn audit_sprint15_turn1_20_car_pileup_stability() {
+    let track = load_monza_track();
+    let controller = SimpleTestController::new();
+    let mut world = SimWorld::new(track.clone(), 13370);
+
+    let check_invariants = |world: &SimWorld, frame: &sim_core::TelemetryFrame, tick: u32| {
+        for c in &frame.cars {
+            let sp = track.sample_at_s(c.s_distance);
+            assert!(
+                c.speed_mps.is_finite() && c.speed_mps >= 0.0 && c.speed_mps <= 130.0,
+                "energy explosion or non-finite speed tick={tick} car={} speed={}",
+                c.car_id,
+                c.speed_mps
+            );
+            assert!(c.s_distance.is_finite() && c.lateral_offset.is_finite());
+            assert!(c.slip_angle_rad.is_finite() && c.world_yaw_rad.is_finite());
+            assert!(c.world_pos_xyz.iter().all(|v| v.is_finite()));
+            assert!(
+                c.lateral_offset >= -sp.barrier_left - 1e-2
+                    && c.lateral_offset <= sp.barrier_right + 1e-2,
+                "barrier tunneling tick={tick} car={} lat={} bounds=[{}, {}]",
+                c.car_id,
+                c.lateral_offset,
+                -sp.barrier_left,
+                sp.barrier_right
+            );
+        }
+        if tick.is_multiple_of(15) {
+            for obs in world.observe_all() {
+                assert!(obs.is_valid(), "invalid obs tick={tick}: {:?}", obs.values);
+            }
+        }
+    };
+
+    // Phase 1: 600 ticks of dense Turn 1 bottleneck with cars 8..20 braking late.
+    for tick in 0..600_u32 {
+        let mut actions = controller.compute_actions(&world);
+        for (i, action) in actions.iter_mut().enumerate().skip(8) {
+            let s = world.cars()[i].projection.s;
+            let pre_t1 = s > 5000.0 || s < 565.0;
+            if pre_t1 {
+                action.throttle = 1.0;
+                action.brake = 0.0;
+            }
+        }
+        let frame = world.step(&actions);
+        check_invariants(&world, &frame, tick);
+    }
+
+    let dist_before_recovery: [f32; NUM_CARS] =
+        std::array::from_fn(|i| world.cars()[i].total_distance_m);
+
+    // Phase 2: 300 ticks of controlled recovery.
+    for tick in 600..900_u32 {
+        let actions = controller.compute_actions(&world);
+        let frame = world.step(&actions);
+        check_invariants(&world, &frame, tick);
+    }
+
+    // No pair should remain deeply embedded (deadlocked overlap < 1.5 m).
+    for i in 0..NUM_CARS {
+        for j in (i + 1)..NUM_CARS {
+            let pi = world.cars()[i].vehicle.pos;
+            let pj = world.cars()[j].vehicle.pos;
+            let d = ((pj[0] - pi[0]).powi(2) + (pj[1] - pi[1]).powi(2)).sqrt();
+            assert!(
+                d >= 1.5,
+                "permanent deadlock overlap between car {i} and car {j}: dist={d:.3}m"
+            );
+        }
+    }
+
+    let progressed = (0..NUM_CARS)
+        .filter(|&i| world.cars()[i].total_distance_m - dist_before_recovery[i] > 5.0)
+        .count();
+    assert!(
+        progressed >= 10,
+        "too many cars deadlocked after Turn 1 pileup: only {progressed}/{NUM_CARS} progressed"
+    );
+}
+
+#[test]
+fn audit_sprint15_team_pitbox_and_loader_security() {
+    let track = load_monza_track();
+    let mut world = SimWorld::new(track, 202605);
+    let idle = [CarAction::default(); NUM_CARS];
+
+    let mut seen_numbers = [false; 256];
+    let mut team_counts = [0_usize; NUM_TEAMS];
+    let mut primary_counts = [0_usize; NUM_TEAMS];
+    let mut secondary_counts = [0_usize; NUM_TEAMS];
+
+    for car in world.cars() {
+        team_counts[car.team_id] += 1;
+        match car.tcam_color {
+            TCamColor::Primary => primary_counts[car.team_id] += 1,
+            TCamColor::Secondary => secondary_counts[car.team_id] += 1,
+        }
+        assert!(!seen_numbers[car.car_number as usize]);
+        seen_numbers[car.car_number as usize] = true;
+        assert_ne!(car.teammate_car_id, car.car_id);
+        assert_eq!(
+            world.cars()[car.teammate_car_id].teammate_car_id,
+            car.car_id
+        );
+    }
+    for team_id in 0..NUM_TEAMS {
+        assert_eq!(team_counts[team_id], CARS_PER_TEAM);
+        assert_eq!(primary_counts[team_id], 1);
+        assert_eq!(secondary_counts[team_id], 1);
+
+        let c0 = team_id * CARS_PER_TEAM;
+        let c1 = c0 + 1;
+        world.cars_mut()[c0].blue_flag_active = true;
+        world.set_car_in_pit(c0, true).unwrap();
+        assert!(
+            !world.cars()[c0].blue_flag_active,
+            "blue_flag_active was not cleared immediately on set_car_in_pit(true)"
+        );
+        let f_in = world.step(&idle);
+        assert_eq!(f_in.pit_boxes[team_id].occupied_by_car_id, Some(c0));
+        assert!(f_in.cars[c1].is_teammate_in_pit);
+        assert!(f_in.is_pit_box_occupied_by_teammate(c1));
+
+        world.set_car_in_pit(c0, false).unwrap();
+        let f_out = world.step(&idle);
+        assert_eq!(f_out.pit_boxes[team_id].occupied_by_car_id, None);
+        assert!(!f_out.cars[c1].is_teammate_in_pit);
+        assert!(!f_out.is_pit_box_occupied_by_teammate(c1));
+    }
+
+    // Negative parser tests against real monza.json.
+    let base_monza = monza_json_value();
+
+    let mut grid_19 = base_monza.clone();
+    grid_19["grid_slots"].as_array_mut().unwrap().pop();
+    assert!(matches!(
+        load_track_from_str(&grid_19.to_string()),
+        Err(SimError::InvalidTrack(_))
+    ));
+
+    let mut pit_9 = base_monza.clone();
+    pit_9["pit_lane"]["pit_boxes"].as_array_mut().unwrap().pop();
+    assert!(matches!(
+        load_track_from_str(&pit_9.to_string()),
+        Err(SimError::InvalidTrack(_))
+    ));
+
+    let mut nan_data: TrackData = serde_json::from_value(base_monza.clone()).unwrap();
+    nan_data.control_points[0].x = f32::NAN;
+    assert!(matches!(
+        Track::from_data(nan_data),
+        Err(SimError::InvalidTrack(_))
+    ));
+
+    assert!(matches!(
+        load_track_from_path(Path::new("../../etc/passwd")),
+        Err(SimError::InvalidPath(_))
+    ));
+
+    // Red-team: huge finite pit_lane_points coordinate must be rejected.
+    let mut huge_pit = base_monza.clone();
+    huge_pit["pit_lane"]["pit_lane_points"][0]["x"] = serde_json::json!(1e30);
+    assert!(
+        matches!(
+            load_track_from_str(&huge_pit.to_string()),
+            Err(SimError::InvalidTrack(_))
+        ),
+        "validator allowed huge finite pit_lane_points coordinate (1e30)"
+    );
+
+    // Red-team: excessive grid slot count (> 255 / u8::MAX) must be rejected cleanly.
+    let mut dos_grid = base_monza;
+    let extra: Vec<serde_json::Value> = (0..300)
+        .map(|i| {
+            serde_json::json!({
+                "position": (i % 255) + 1,
+                "s_m": 100.0 + i as f32 * 8.0,
+                "lateral_offset_m": 0.0
+            })
+        })
+        .collect();
+    dos_grid["grid_slots"] = serde_json::Value::Array(extra);
+    assert!(
+        matches!(
+            load_track_from_str(&dos_grid.to_string()),
+            Err(SimError::InvalidTrack(_))
+        ),
+        "validator did not cap grid slot count <= 255"
+    );
 }

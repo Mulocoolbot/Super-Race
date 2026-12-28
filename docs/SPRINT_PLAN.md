@@ -19,28 +19,36 @@ Dokumen ini mengunci urutan eksekusi, batas deliverable, Definition of Done (DoD
   - `cargo test -p sim-core` lulus 100%, termasuk test determinisme bit-exact dari seed `ChaCha8Rng` yang sama.
   - `cargo tree -p sim-core` bebas dari dependensi Bevy, `wgpu`, `winit`, atau library grafis lainnya.
   - Test invariansi membuktikan `CarObservation` bebas dari koordinat absolut `world_pos_xyz` dan `world_yaw_rad` milik `TelemetryFrame`.
-  - Test harness internal di `tests/` mampu menjalankan 15 mobil mengelilingi Monza dengan kecepatan dan konsumsi ban fisik realistis serta benchmark loop simulasi jauh di bawah anggaran 1 ms per tick.
+  - Test harness internal di `tests/` mampu menjalankan seluruh grid mobil mengelilingi Monza dengan kecepatan dan konsumsi ban fisik realistis serta benchmark loop simulasi jauh di bawah anggaran 1 ms per tick (baseline Sprint 1 kemudian diperluas ke 20 mobil pada Sprint 1.5).
 
-## Sprint 2 — PyO3 Bridge (`crates/py-bridge`), Pelatihan 15 Pembalap RL & Inferensi Rust Murni
+## Sprint 1.5 — Ekspansi Grid ke 20 Mobil / 10 Tim F1 Resmi
 
-- **Cakupan**: Implementasi `crates/py-bridge` via PyO3 + Maturin, lingkungan Gymnasium multi-agent di `ml/` yang mengonsumsi `CarObservation` relatif, pelatihan PPO/SAC dengan domain randomization cuaca dan profil reward berbeda untuk 15 pembalap F1, ekspor bobot kebijakan ringan, serta engine inferensi forward-pass Rust murni di dalam `sim-core`.
+- **Cakupan**: Sinkronisasi seluruh dokumen desain dan aturan proyek ke spesifikasi 20 mobil / 10 tim resmi (2 mobil per tim dengan `car_number` unik dan warna kamera T-Cam Hitam/Kuning Stabilo), pembaruan geometri `assets/tracks/monza.json` dengan 20 slot *starting grid* dan 10 `pit_boxes` terdistribusi merata, refactor konstanta terpusat (`NUM_CARS = 20`, `NUM_TEAMS = 10`, `CARS_PER_TEAM = 2`), model `PitBox` dan penanda kesiapan *double-stack*, aturan `blue_flag_active` untuk *backmarker*, serta ekspansi seluruh test ke 20 mobil dan 190 pasangan tabrakan unik.
+- **Definition of Done**:
+  - Seluruh dokumen di `docs/` dan `.agent/rules/super-race.md` konsisten dengan 20 mobil / 10 tim / 10 livery / Q1 (`20 -> 15`) - Q2 (`15 -> 10`) - Q3 (`10 -> Pole`).
+  - `assets/tracks/monza.json` lolos validator ketat dengan 20 slot grid bebas *overlap* dan 10 pit box di dalam segmen pit lane.
+  - `cargo test --workspace` lulus 100% dengan 20 mobil aktif tanpa dependensi Bevy/grafis/PyO3 pada `sim-core`.
+
+## Sprint 2 — PyO3 Bridge (`crates/py-bridge`), Pelatihan 20 Pembalap RL & Inferensi Rust Murni
+
+- **Cakupan**: Implementasi `crates/py-bridge` via PyO3 + Maturin, lingkungan Gymnasium multi-agent di `ml/` yang mengonsumsi `CarObservation` relatif, pelatihan PPO/SAC dengan strategi **policy sharing** (4–6 arketipe kepribadian: *late-braker*, *tyre whisperer*, *wet specialist*, *defensive*, *aggressive overtaker*, *consistent metronome*, atau vektor parameter gaya balap sebagai input tambahan) dan domain randomization cuaca untuk seluruh 20 pembalap F1, ekspor bobot kebijakan ringan, serta engine inferensi forward-pass Rust murni di dalam `sim-core`.
 - **Definition of Done**:
   - `maturin develop` berhasil dan uji paritas membuktikan transisi state via `py-bridge` 100% identik dengan eksekusi native `sim-core`.
-  - Model 15 pembalap RL mampu menyelesaikan lap Monza bersih dalam kondisi kering dan basah tanpa keluar lintasan berulang.
-  - Inferensi Rust murni untuk seluruh 15 mobil terukur `< 1 ms/frame` pada mode `--release`.
-  - Laporan hasil pelatihan (kurva reward, waktu lap rata-rata, variasi profil pembalap) tersimpan tanpa memasukkan checkpoint mentah besar ke Git.
+  - Kebijakan 20 pembalap RL mampu menyelesaikan lap Monza bersih dalam kondisi kering dan basah tanpa keluar lintasan berulang.
+  - Inferensi Rust murni untuk seluruh 20 mobil terukur `< 1 ms/frame` pada mode `--release`.
+  - Laporan hasil pelatihan (kurva reward, waktu lap rata-rata, variasi arketipe pembalap) tersimpan tanpa memasukkan checkpoint mentah besar ke Git.
 
 ## Sprint 3 — Blender CLI Asset Pipeline (`assets_pipeline/`) & Klien 3D Bevy Trackmania (Monza)
 
-- **Cakupan**: Pembuatan skrip otomasi Blender CLI (`bpy`) untuk Sirkuit Monza 4 lapis (DEM, OSM, hero landmarks, instancing/LOD) serta aset mobil F1 modular breakable dengan 15 livery, starting lights, LED marshal, dan pembatas lintasan sesuai konvensi node `.glb`. Implementasi `crates/super-race-client` berbasis Bevy ECS + Avian3D/Rapier3D (visual destruction), resolver path aset macOS `current_exe()`, efek spray hujan, dan drying line visual.
+- **Cakupan**: Pembuatan skrip otomasi Blender CLI (`bpy`) untuk Sirkuit Monza 4 lapis (DEM, OSM, hero landmarks, instancing/LOD) serta aset mobil F1 modular breakable dengan **10 tekstur livery tim** (lebih hemat VRAM dibanding livery individu per mobil) dikombinasikan dengan `car_number` dan warna T-Cam (Hitam / Kuning Stabilo), budget poligon LOD0 ketat **20.000–30.000 tris per mobil**, starting lights, LED marshal, dan pembatas lintasan sesuai konvensi node `.glb`. Implementasi `crates/super-race-client` berbasis Bevy ECS + Avian3D/Rapier3D (visual destruction), resolver path aset macOS `current_exe()`, efek spray hujan, dan drying line visual.
 - **Definition of Done**:
   - Seluruh `.glb` hasil ekspor lolos pemeriksaan nama node wajib (`WHEEL_FL`, `WHEEL_FR`, `WHEEL_RL`, `WHEEL_RR`, `BREAKABLE_Wing_Front`, `BREAKABLE_Wing_Rear`, `DRS_Flap`, `COLLIDER_Barrier`, `LIGHT_Start_01..05`, `LED_Marshal_Sector1..3`).
-  - `cargo run --release -p super-race-client` menampilkan balapan 15 mobil RL di Monza pada target 60 FPS dengan animasi roda, steering, bukaan DRS, dan sayap lepas rigid-body saat tabrakan.
+  - `cargo run --release -p super-race-client` menampilkan balapan 20 mobil RL di Monza pada target 60 FPS (LOD0 20.000–30.000 tris/mobil) dengan animasi roda, steering, bukaan DRS, dan sayap lepas rigid-body saat tabrakan.
   - Resolver path aset terverifikasi bekerja lewat `SUPER_RACE_ASSETS_DIR`, mode bundle `.app/Contents/Resources/assets`, dan fallback `./assets`.
 
 ## Sprint 4 — Regulasi Race Control Penuh & Race Engineer AI
 
-- **Cakupan**: Penyelesaian seluruh alur akhir pekan F1: Practice (opsional / fast-forward), Qualifying Q1 (15 -> 10), Q2 (10 -> 6), Q3 (6 -> Pole termasuk opsi 1-by-1 shootout), kewajiban 2 kompon kering (gugur otomatis di trek basah), Track Limits lengkap (peringatan -> hitam-putih ke-3 -> penalti `+5 detik` ke-4+), Local Yellow, VSC delta, Safety Car fisik, Red Flag (pit repair/ganti ban + restart + skala poin jarak terpotong), serta implementasi model keputusan Race Engineer AI berbasis prakiraan cuaca probabilistik 3–5 lap.
+- **Cakupan**: Penyelesaian seluruh alur akhir pekan F1: Practice (opsional / fast-forward), Qualifying resmi F1 Q1 (`20 -> 15`, gugur 5), Q2 (`15 -> 10`, gugur 5), Q3 (`10 -> Pole`, termasuk opsi *broadcast* 1-by-1 shootout), kewajiban 2 kompon kering (gugur otomatis di trek basah), Track Limits lengkap (peringatan -> hitam-putih ke-3 -> penalti `+5 detik` ke-4+), Local Yellow, Blue Flag (*backmarker* `<= 1.2 detik`), VSC delta, Safety Car fisik, 10 `PitBox` dengan *double-stack pit stop*, Red Flag (pit repair/ganti ban + restart + skala poin jarak terpotong), serta implementasi model keputusan Race Engineer AI berbasis prakiraan cuaca probabilistik 3–5 lap.
 - **Definition of Done**:
   - Seluruh skenario regulasi Race Control terverifikasi melalui integration test otomatis deterministik di `sim-core`.
   - Race Engineer AI mampu memicu strategi pit stop berbeda (undercut/overcut dan peralihan `Soft`/`Medium`/`Hard`/`Intermediate`/`FullWet`) ketika simulasi cuaca bertransisi dari kering ke hujan maupun kembali kering.

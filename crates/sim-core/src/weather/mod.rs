@@ -7,6 +7,7 @@ use crate::telemetry::WeatherTelemetry;
 
 const ESTIMATED_LAP_TIME_SEC: f64 = 82.0;
 const FORECAST_UPDATE_INTERVAL_TICKS: u32 = 30;
+const WEATHER_SCHEDULE_CAP: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WeatherCondition {
@@ -55,7 +56,8 @@ pub struct WeatherState {
     pub track_temp_c: f32,
     pub forecast_wetness: [f32; 5],
     rng: ChaCha8Rng,
-    schedule: Vec<(f64, WeatherCondition, f32)>,
+    schedule: [(f64, WeatherCondition, f32); WEATHER_SCHEDULE_CAP],
+    schedule_len: usize,
     forecast_ticks_since_update: u32,
 }
 
@@ -70,7 +72,7 @@ impl WeatherState {
         };
         let track_temp_c =
             (ambient_temp_c + initial_condition.target_track_temp_offset()).clamp(5.0, 65.0);
-        let schedule = build_schedule(&mut rng, initial_condition, 0.0);
+        let (schedule, schedule_len) = build_schedule(&mut rng, initial_condition, 0.0);
 
         let mut state = Self {
             condition: initial_condition,
@@ -82,6 +84,7 @@ impl WeatherState {
             forecast_wetness: [0.0; 5],
             rng,
             schedule,
+            schedule_len,
             forecast_ticks_since_update: 0,
         };
         state.recompute_forecast(0.0);
@@ -94,7 +97,7 @@ impl WeatherState {
         let wetness = initial_wetness.clamp(0.0, 1.0);
         let rain_intensity = condition.target_rain_intensity();
         let track_temp_c = (ambient_temp_c + condition.target_track_temp_offset()).clamp(5.0, 65.0);
-        let schedule = build_schedule(&mut rng, condition, rain_intensity);
+        let (schedule, schedule_len) = build_schedule(&mut rng, condition, rain_intensity);
 
         let mut state = Self {
             condition,
@@ -106,6 +109,7 @@ impl WeatherState {
             forecast_wetness: [wetness; 5],
             rng,
             schedule,
+            schedule_len,
             forecast_ticks_since_update: 0,
         };
         state.recompute_forecast(0.0);
@@ -116,7 +120,7 @@ impl WeatherState {
         if !dt.is_finite() || dt <= 0.0 || !race_time_sec.is_finite() {
             return;
         }
-        self.ensure_schedule_horizon(race_time_sec + 6.0 * ESTIMATED_LAP_TIME_SEC);
+        self.ensure_schedule_horizon(race_time_sec, race_time_sec + 6.0 * ESTIMATED_LAP_TIME_SEC);
 
         let (target_cond, target_rain) = self.scheduled_target(race_time_sec);
         let micro_gust: f32 = self.rng.gen_range(-0.008..0.008);
@@ -183,10 +187,9 @@ impl WeatherState {
         self.rain_intensity = condition.target_rain_intensity();
         self.track_wetness = wetness.clamp(0.0, 1.0);
         self.drying_line_dryness = (1.0 - self.track_wetness).clamp(0.0, 1.0);
-        self.schedule.clear();
-        self.schedule.push((0.0, condition, self.rain_intensity));
-        self.schedule
-            .push((36000.0, condition, self.rain_intensity));
+        self.schedule[0] = (0.0, condition, self.rain_intensity);
+        self.schedule[1] = (36000.0, condition, self.rain_intensity);
+        self.schedule_len = 2;
         self.forecast_ticks_since_update = 0;
         self.recompute_forecast(0.0);
     }
@@ -205,7 +208,7 @@ impl WeatherState {
 
     fn scheduled_target(&self, time_sec: f64) -> (WeatherCondition, f32) {
         let mut current = (self.condition, self.rain_intensity);
-        for &(t, cond, rain) in &self.schedule {
+        for &(t, cond, rain) in &self.schedule[..self.schedule_len] {
             if t <= time_sec {
                 current = (cond, rain);
             } else {
@@ -215,11 +218,34 @@ impl WeatherState {
         current
     }
 
-    fn ensure_schedule_horizon(&mut self, horizon_sec: f64) {
-        let mut last = *self
-            .schedule
-            .last()
-            .unwrap_or(&(0.0, WeatherCondition::Clear, 0.0));
+    fn push_schedule_entry(&mut self, entry: (f64, WeatherCondition, f32), race_time_sec: f64) {
+        if self.schedule_len >= WEATHER_SCHEDULE_CAP {
+            let mut keep_from = 0_usize;
+            for (idx, &(t, _, _)) in self.schedule[..self.schedule_len].iter().enumerate() {
+                if t <= race_time_sec {
+                    keep_from = idx;
+                } else {
+                    break;
+                }
+            }
+            if keep_from > 0 {
+                self.schedule.copy_within(keep_from..self.schedule_len, 0);
+                self.schedule_len -= keep_from;
+            } else {
+                self.schedule.copy_within(1..self.schedule_len, 0);
+                self.schedule_len -= 1;
+            }
+        }
+        self.schedule[self.schedule_len] = entry;
+        self.schedule_len += 1;
+    }
+
+    fn ensure_schedule_horizon(&mut self, race_time_sec: f64, horizon_sec: f64) {
+        let mut last = if self.schedule_len > 0 {
+            self.schedule[self.schedule_len - 1]
+        } else {
+            (0.0, WeatherCondition::Clear, 0.0)
+        };
         while last.0 < horizon_sec {
             let step_sec = self.rng.gen_range(240.0..540.0);
             let next_cond = next_weather_phase(&mut self.rng, last.1);
@@ -229,7 +255,7 @@ impl WeatherState {
                 WeatherCondition::HeavyRain => self.rng.gen_range(0.72..0.98),
             };
             last = (last.0 + step_sec, next_cond, next_rain);
-            self.schedule.push(last);
+            self.push_schedule_entry(last, race_time_sec);
         }
     }
 
@@ -265,21 +291,24 @@ fn build_schedule(
     rng: &mut ChaCha8Rng,
     initial: WeatherCondition,
     initial_rain: f32,
-) -> Vec<(f64, WeatherCondition, f32)> {
-    let mut schedule = vec![(0.0, initial, initial_rain)];
+) -> ([(f64, WeatherCondition, f32); WEATHER_SCHEDULE_CAP], usize) {
+    let mut schedule = [(0.0, WeatherCondition::Clear, 0.0); WEATHER_SCHEDULE_CAP];
+    schedule[0] = (0.0, initial, initial_rain);
+    let mut len = 1_usize;
     let mut t = rng.gen_range(260.0..480.0);
     let mut cond = initial;
-    while t < 6000.0 {
+    while t < 6000.0 && len < WEATHER_SCHEDULE_CAP {
         cond = next_weather_phase(rng, cond);
         let rain = match cond {
             WeatherCondition::Clear | WeatherCondition::Overcast => 0.0,
             WeatherCondition::LightRain => rng.gen_range(0.30..0.55),
             WeatherCondition::HeavyRain => rng.gen_range(0.72..0.98),
         };
-        schedule.push((t, cond, rain));
+        schedule[len] = (t, cond, rain);
+        len += 1;
         t += rng.gen_range(240.0..540.0);
     }
-    schedule
+    (schedule, len)
 }
 
 fn next_weather_phase(rng: &mut ChaCha8Rng, current: WeatherCondition) -> WeatherCondition {
@@ -346,7 +375,7 @@ mod tests {
 
         for tick in 0..1800 {
             let t = tick as f64 / 60.0;
-            with_cars.step(1.0 / 60.0, t, 15);
+            with_cars.step(1.0 / 60.0, t, crate::NUM_CARS as u32);
             no_cars.step(1.0 / 60.0, t, 0);
         }
         assert!(with_cars.drying_line_dryness > no_cars.drying_line_dryness);

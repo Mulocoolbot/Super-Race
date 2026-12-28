@@ -2,40 +2,45 @@
 
 ## 1. Identitas & Visi Produk
 
-Super Race adalah simulator balap Formula 1 3D otonom berbasis multi-agent machine learning yang dikemas sebagai aplikasi desktop macOS native (`.app` via `cargo-bundle`, `.dmg` via `hdiutil` atau `create-dmg`). Seluruh keputusan balap—pengemudian 15 mobil, strategi pit, pemilihan sudut kamera siaran, hingga narasi komentator ganda—dijalankan oleh model ML terpisah di atas mesin simulasi Rust deterministik.
+Super Race adalah simulator balap Formula 1 3D otonom berbasis multi-agent machine learning yang dikemas sebagai aplikasi desktop macOS native (`.app` via `cargo-bundle`, `.dmg` via `hdiutil` atau `create-dmg`). Seluruh keputusan balap—pengemudian 20 mobil, strategi pit, pemilihan sudut kamera siaran, hingga narasi komentator ganda—dijalankan oleh model ML terpisah di atas mesin simulasi Rust deterministik.
 
 Arah visual mengadopsi estetika PBR gaya Trackmania: permukaan aspal bersih dengan variasi kekasaran mikro yang tajam, kerb berkontras tinggi, pencahayaan matahari terarah yang tegas, bayangan kontak kuat, serta keterbacaan siluet mobil pada kecepatan tinggi di atas 300 km/jam. Aplikasi menargetkan performa stabil 60 FPS pada perangkat keras Apple Silicon dengan beban inferensi ML seluruh grid di bawah 1 ms per frame.
 
-## 2. Grid & Regulasi F1 Resmi (15 Mobil)
+## 2. Grid & Regulasi F1 Resmi (20 Mobil / 10 Tim)
 
 ### 2.1 Struktur Grid & Klasemen
 
-Kompetisi diikuti 15 mobil yang terbagi menjadi 5 tim konstruktor, masing-masing menurunkan 3 mobil. Seluruh pembalap bersaing pada klasemen pembalap individu penuh, sementara klasemen konstruktor dihitung dari akumulasi poin seluruh 3 mobil dalam tiap tim.
+Kompetisi diikuti 20 mobil yang terbagi menjadi 10 tim resmi konstruktor F1, masing-masing menurunkan 2 pembalap. Pembedaan visual antar rekan setim menggunakan nomor mobil (`car_number`, unik untuk seluruh 20 mobil) dan warna kamera T-Cam: **Hitam** untuk Car #1 (`TCamColor::Primary`) dan **Kuning Stabilo** untuk Car #2 (`TCamColor::Secondary`). Seluruh pembalap bersaing pada *Drivers' Championship* (20 pembalap), sementara *Constructors' Championship* (10 tim) dihitung dari akumulasi poin kedua mobil dalam tiap tim.
 
-| Team ID | Kode Tim | Nama Tim | Driver IDs | Warna Livery Dasar |
-| --- | --- | --- | --- | --- |
-| `0` | `VLR` | Velore Racing | `0, 1, 2` | Merah Crimson & Karbon Matte |
-| `1` | `AUR` | Aurelia Motorsport | `3, 4, 5` | Perak Satin & Teal Teknis |
-| `2` | `KRN` | Kronos Grand Prix | `6, 7, 8` | Biru Cobalt & Oranye Signal |
-| `3` | `HLX` | Helix Engineering | `9, 10, 11` | Hijau Racing Gelap & Emas Redup |
-| `4` | `NRS` | Norsen Works | `12, 13, 14` | Putih Titanium & Grafit |
+| Team ID | Kode Tim | Nama Tim | Driver IDs (`car_id`) | Nomor Mobil (`#1 / #2`) | Warna T-Cam (`#1 / #2`) | Warna Livery Dasar Tim |
+| --- | --- | --- | --- | --- | --- | --- |
+| `0` | `VLR` | Velore Racing | `0, 1` | `1 / 11` | Hitam / Kuning Stabilo | Merah Crimson & Karbon Matte |
+| `1` | `AUR` | Aurelia Motorsport | `2, 3` | `44 / 63` | Hitam / Kuning Stabilo | Perak Satin & Teal Teknis |
+| `2` | `KRN` | Kronos Grand Prix | `4, 5` | `16 / 55` | Hitam / Kuning Stabilo | Biru Cobalt & Oranye Signal |
+| `3` | `HLX` | Helix Engineering | `6, 7` | `4 / 81` | Hitam / Kuning Stabilo | Hijau Racing Gelap & Emas Redup |
+| `4` | `NRS` | Norsen Works | `8, 9` | `14 / 18` | Hitam / Kuning Stabilo | Putih Titanium & Grafit |
+| `5` | `VLT` | Valiant Scuderia | `10, 11` | `10 / 31` | Hitam / Kuning Stabilo | Biru Navy & Merah Muda Metalik |
+| `6` | `STR` | Stratos Racing | `12, 13` | `23 / 2` | Hitam / Kuning Stabilo | Biru Elektrik & Perak |
+| `7` | `MRD` | Meridian GP | `14, 15` | `22 / 3` | Hitam / Kuning Stabilo | Abu-abu Slate & Kuning Emas |
+| `8` | `SLS` | Solstice Motorsport | `16, 17` | `77 / 24` | Hitam / Kuning Stabilo | Hijau Emerald & Hitam Karbon |
+| `9` | `APX` | Apexion Racing | `18, 19` | `27 / 20` | Hitam / Kuning Stabilo | Hitam Obsidian & Putih |
 
 ### 2.2 Sistem Poin Top 10 Resmi
 
 Setiap akhir balapan jarak penuh, 10 finis teratas memperoleh poin resmi berikut:
 
-| Posisi Finis | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11–15 |
+| Posisi Finis | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11–20 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Poin | `25` | `18` | `15` | `12` | `10` | `8` | `6` | `4` | `2` | `1` | `0` |
 
 ### 2.3 Format Akhir Pekan Balapan
 
 1. **Practice (Opsional / Fast-Forward)**: Sesi latihan bebas dengan opsi percepatan waktu simulasi untuk pengumpulan baseline grip, suhu trek, dan kalibrasi strategi ban oleh Race Engineer AI.
-2. **Qualifying (3 Tahap Eliminasi)**:
-   - **Q1**: 15 mobil bersaing; 5 catatan waktu terlambat tereliminasi pada posisi grid 11–15, 10 mobil lolos ke Q2.
-   - **Q2**: 10 mobil bersaing; 4 catatan waktu terlambat tereliminasi pada posisi grid 7–10, 6 mobil lolos ke Q3.
-   - **Q3**: 6 mobil memperebutkan Pole Position (posisi grid 1–6). Menyediakan mode simultan serta opsi **1-by-1 shootout** agar TV Director dan Komentator dapat menyorot satu putaran penuh per mobil.
-3. **Race (Standing Start)**: 15 mobil berbaris sesuai hasil kualifikasi, mengikuti sekuens 5 lampu start (`LIGHT_Start_01` sampai `LIGHT_Start_05`), dan dilepas pada momen lights out.
+2. **Qualifying (3 Tahap Eliminasi Resmi F1)**:
+   - **Q1**: 20 mobil bersaing; 5 catatan waktu terlambat tereliminasi pada posisi grid 16–20, 15 mobil lolos ke Q2.
+   - **Q2**: 15 mobil bersaing; 5 catatan waktu terlambat tereliminasi pada posisi grid 11–15, 10 mobil lolos ke Q3.
+   - **Q3**: 10 mobil memperebutkan Pole Position (posisi grid 1–10). Menyediakan mode simultan serta opsi **1-by-1 shootout** (*broadcast*) agar TV Director dan Komentator dapat menyorot satu putaran penuh per mobil.
+3. **Race (Standing Start)**: 20 mobil berbaris sesuai hasil kualifikasi pada 10 baris *staggered* (2 kolom), mengikuti sekuens 5 lampu start (`LIGHT_Start_01` sampai `LIGHT_Start_05`), dan dilepas pada momen lights out.
 
 ### 2.4 Regulasi Ban & DRS
 
@@ -52,8 +57,10 @@ Setiap akhir balapan jarak penuh, 10 finis teratas memperoleh poin resmi berikut
 | **Track Limits** | Keluar batas lintasan (4 roda di luar garis putih) dicatat sebagai pelanggaran. Pelanggaran ke-1 dan ke-2: peringatan telemetri. Pelanggaran ke-3: bendera hitam-putih. Pelanggaran ke-4 dan setiap kelipatan berikutnya: penalti waktu `+5.0 detik`. |
 | **Local Yellow** | Diterapkan per sektor (`1..=3`) saat ada mobil melambat/berhenti atau puing besar. Menyalip dilarang di sektor terdampak dan DRS sektor dinonaktifkan. |
 | **Virtual Safety Car (VSC)** | Seluruh mobil wajib mempertahankan kecepatan di bawah batas delta referensi per mini-sektor. Jendela pit tetap terbuka; menyalip dilarang kecuali melewati mobil rusak/lambat. |
-| **Safety Car (SC)** | Safety Car fisik keluar dari pit lane, memandu barisan 15 mobil dengan kecepatan terkendali hingga lintasan aman, lalu masuk kembali ke pit pada akhir lap pemanggilan restart. |
+| **Safety Car (SC)** | Safety Car fisik keluar dari pit lane, memandu barisan 20 mobil dengan kecepatan terkendali hingga lintasan aman, lalu masuk kembali ke pit pada akhir lap pemanggilan restart. |
 | **Red Flag** | Balapan dihentikan saat insiden berat atau hujan ekstrem. Semua mobil wajib kembali ke pit lane, tim diizinkan mengganti ban dan memperbaiki sayap rusak secara bebas. Restart dilakukan melalui standing start atau rolling start sesuai keputusan Race Control. |
+| **Blue Flag** | Aktif untuk *backmarker* yang sedang didekati mobil lebih cepat pada lap lebih depan dalam rentang waktu `<= 1.2 detik`. *Backmarker* wajib memberi jalur aman agar pemimpin balapan dapat menyalip tanpa hambatan berarti. |
+| **Pit Lane & Double-Stack** | Tersedia 10 garasi / `PitBox` (1 per tim, terindeks `team_id` `0..10`). Mendukung skenario *double-stack pit stop* dengan pelacakan okupansi kotak pit (`occupied_by_car_id`) dan penanda kesiapan antrean rekan setim (`is_teammate_in_pit`). |
 
 ### 2.6 Skala Poin Jarak Terpotong (Red Flag Tanpa Restart)
 
@@ -93,11 +100,11 @@ Tabel di bawah mendefinisikan parameter relatif yang dikonsumsi `sim-core`:
 
 ## 4. Ekosistem Multi-Agent ML
 
-1. **15 Pembalap F1 (Deep RL PPO/SAC)**
+1. **20 Pembalap F1 (Deep RL PPO/SAC — Policy Sharing)**
    - Pelatihan dilakukan di Python via `py-bridge` dengan Gymnasium wrapper di atas `sim-core` yang identik secara fisika.
-   - Seluruh observasi diekstrak ke dalam struct terpisah `CarObservation` yang bersifat **relatif penuh terhadap kendaraan sendiri** (`lookahead_curvature`, `lateral_offset`, `heading_error_rad`, kecepatan lokal, `slip_angle_rad`, `nearest_rivals` relatif, kondisi ban, DRS, `local_flag`, dan `track_wetness`). Koordinat absolut dunia `(x, y)` maupun `world_pos_xyz` dan `world_yaw_rad` dari `TelemetryFrame` dilarang masuk ke `CarObservation` agar kebijakan bersifat generalizable lintas sirkuit.
-   - Pelatihan menggunakan domain randomization cuaca dan variasi bobot reward per pembalap (profil agresif untuk overtake, konsisten untuk pacing stabil, dan hemat ban untuk stint panjang).
-   - Pada aplikasi produksi, kebijakan diekspor ke bobot ringan dan dijalankan melalui inferensi forward-pass Rust murni di dalam `sim-core` dengan target latensi total `< 1 ms/frame` untuk 15 mobil.
+   - Seluruh observasi diekstrak ke dalam struct terpisah `CarObservation` yang bersifat **relatif penuh terhadap kendaraan sendiri** (`lookahead_curvature`, `lateral_offset`, `heading_error_rad`, kecepatan lokal, `slip_angle_rad`, raycast 11 arah ke batas lintasan dan 19 mobil lawan, kondisi ban, DRS, `local_flag`, dan `track_wetness`). Koordinat absolut dunia `(x, y)` maupun `world_pos_xyz` dan `world_yaw_rad` dari `TelemetryFrame` dilarang masuk ke `CarObservation` agar kebijakan bersifat generalizable lintas sirkuit.
+   - **Strategi Policy Sharing (Sprint 2):** Untuk melatih 20 pembalap secara efisien tanpa melatih 20 jaringan saraf terpisah dari nol, pelatihan PPO/SAC menerapkan *policy sharing* berbasis **4–6 arketipe kepribadian** (*late-braker*, *tyre whisperer*, *wet specialist*, *defensive*, *aggressive overtaker*, *consistent metronome*) atau vektor parameter gaya balap sebagai input tambahan (*conditioning vector*), dipadukan dengan domain randomization cuaca dan variasi bobot reward.
+   - Pada aplikasi produksi, kebijakan diekspor ke bobot ringan dan dijalankan melalui inferensi forward-pass Rust murni di dalam `sim-core` dengan target latensi total `< 1 ms/frame` untuk seluruh 20 mobil.
 
 2. **Race Engineer AI**
    - Mengonsumsi telemetri kondisi ban, bahan bakar, interval posisi di pit window, serta prakiraan probabilistik cuaca 3–5 lap ke depan (`forecast_wetness`).
@@ -132,7 +139,7 @@ Monza menjadi sirkuit pembuka (Sprint 1–3) karena variasi lintasan lurus kecep
 | --- | --- | --- |
 | 1 | Map & Environment | Medan luar lintasan, lanskap pepohonan instanced, backdrop cakrawala, pencahayaan langit PBR. |
 | 2 | Lintasan + Physics Surface Zones | Mesh lintasan dengan pemetaan zona fisika: `CleanAsphalt`, `RubberedLine`, `WetLine`, `Kerb`, `Grass`, `GravelTrap`. |
-| 3 | Mobil F1 Modular Breakable | Rigid-body modular (bukan ragdoll manusia) dengan bagian sayap yang bisa lepas, flap DRS bergerak, roda terpisah, dan 15 varian livery tim. |
+| 3 | Mobil F1 Modular Breakable | Rigid-body modular (bukan ragdoll manusia) dengan sayap lepas, flap DRS bergerak, roda terpisah, **10 tekstur livery tim** (lebih hemat VRAM dibanding livery individu per mobil) yang dipadukan dengan variasi `car_number` dan warna kamera T-Cam (**Hitam** / **Kuning Stabilo**). Budget poligon LOD0 dibatasi ketat pada **20.000–30.000 tris per mobil** untuk menjaga kestabilan 60 FPS saat 20 mobil tampil bersamaan di layar. |
 | 4 | Driver Hybrid Rig | Di kokpit memakai IK setir + spring-damper leher/helm terhadap gaya G; saat selebrasi podium beralih ke full humanoid rig. |
 | 5 | Podium | Struktur podium 3 tingkat di atas pit building lengkap dengan latar sponsor dan pencahayaan selebrasi. |
 | 6 | Piala & Sistem Partikel Sampanye | Model piala PBR metalik beserta emitter partikel semprotan sampanye untuk pembalap finis 3 besar. |

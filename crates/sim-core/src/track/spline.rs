@@ -1,12 +1,20 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{SimError, SimResult};
+use crate::physics::{CAR_HALF_LENGTH, CAR_HALF_WIDTH};
 use crate::track::surface::{SurfaceZone, TrackSide};
+use crate::{NUM_CARS, NUM_TEAMS};
 
 pub const MAX_LUT_STEP_M: f32 = 1.5;
 pub const MAX_TRACK_LENGTH_M: f32 = 50_000.0;
 const MAX_COORD_ABS_M: f32 = 1_000_000.0;
 const DENSE_SAMPLES_PER_SEGMENT: usize = 32;
+const GRID_LONGITUDINAL_CLEARANCE_M: f32 = 2.0 * CAR_HALF_LENGTH + 0.5;
+const GRID_LATERAL_CLEARANCE_M: f32 = 2.0 * CAR_HALF_WIDTH + 0.5;
+const PIT_BOX_MIN_SPACING_M: f32 = 2.0 * CAR_HALF_LENGTH + 0.7;
+const PIT_BOX_MAX_DIST_FROM_LANE_M: f32 = 6.0;
+const MAX_GRID_SLOTS: usize = 255;
+const MAX_PIT_BOXES: usize = 128;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ControlPoint {
@@ -34,11 +42,28 @@ pub struct PitPoint {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GridSlot {
+    pub position: u8,
+    pub s_m: f32,
+    pub lateral_offset_m: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PitBoxSpec {
+    pub team_id: usize,
+    pub s_m: f32,
+    pub x: f32,
+    pub y: f32,
+    pub elevation: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PitLaneData {
     pub pit_entry_s_m: f32,
     pub pit_exit_s_m: f32,
     pub pit_speed_limit_mps: f32,
     pub pit_lane_points: Vec<PitPoint>,
+    pub pit_boxes: Vec<PitBoxSpec>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,6 +90,7 @@ pub struct TrackData {
     pub sector_splits_m: [f32; 2],
     pub drs_zones: Vec<DrsZone>,
     pub pit_lane: PitLaneData,
+    pub grid_slots: Vec<GridSlot>,
     #[serde(default)]
     pub kerbs: Vec<KerbSegment>,
     #[serde(default)]
@@ -103,6 +129,7 @@ pub struct Track {
     pub sector_splits_m: [f32; 2],
     pub drs_zones: Vec<DrsZone>,
     pub pit_lane: PitLaneData,
+    pub grid_slots: Vec<GridSlot>,
     pub kerbs: Vec<KerbSegment>,
     pub gravel_traps: Vec<GravelTrapSegment>,
     control_points: Vec<ControlPoint>,
@@ -204,6 +231,11 @@ impl Track {
                     "non-finite value in pit lane point {i}"
                 )));
             }
+            if pp.x.abs() > MAX_COORD_ABS_M || pp.y.abs() > MAX_COORD_ABS_M {
+                return Err(SimError::InvalidTrack(format!(
+                    "pit lane point {i} coordinates exceed safe range +/-{MAX_COORD_ABS_M} m"
+                )));
+            }
         }
 
         for (i, k) in data.kerbs.iter().enumerate() {
@@ -236,12 +268,19 @@ impl Track {
             }
         }
 
+        let mut pit_lane = data.pit_lane;
+        validate_pit_boxes(&mut pit_lane, total_length)?;
+
+        let mut grid_slots = data.grid_slots;
+        validate_grid_slots(&mut grid_slots, &lut, total_length, lut_step_m)?;
+
         Ok(Self {
             name: data.name,
             total_length,
             sector_splits_m: data.sector_splits_m,
             drs_zones: data.drs_zones,
-            pit_lane: data.pit_lane,
+            pit_lane,
+            grid_slots,
             kerbs: data.kerbs,
             gravel_traps: data.gravel_traps,
             control_points: data.control_points,
@@ -453,6 +492,22 @@ impl Track {
             })
             .collect();
 
+        let pit_boxes = self
+            .pit_lane
+            .pit_boxes
+            .iter()
+            .map(|pb| {
+                let (x, y) = rot_shift(pb.x, pb.y);
+                PitBoxSpec {
+                    team_id: pb.team_id,
+                    s_m: pb.s_m,
+                    x,
+                    y,
+                    elevation: pb.elevation,
+                }
+            })
+            .collect();
+
         let data = TrackData {
             name: self.name.clone(),
             control_points,
@@ -463,7 +518,9 @@ impl Track {
                 pit_exit_s_m: self.pit_lane.pit_exit_s_m,
                 pit_speed_limit_mps: self.pit_lane.pit_speed_limit_mps,
                 pit_lane_points,
+                pit_boxes,
             },
+            grid_slots: self.grid_slots.clone(),
             kerbs: self.kerbs.clone(),
             gravel_traps: self.gravel_traps.clone(),
         };
@@ -701,6 +758,249 @@ fn build_arc_length_lut(cps: &[ControlPoint]) -> SimResult<(Vec<TrackSample>, f3
     }
 
     Ok((lut, total_length, lut_step_m))
+}
+
+fn wrapped_arc_distance(a: f32, b: f32, total_length: f32) -> f32 {
+    let diff = (a - b).abs().rem_euclid(total_length);
+    diff.min(total_length - diff)
+}
+
+fn sample_lut_linear(
+    lut: &[TrackSample],
+    total_length: f32,
+    lut_step_m: f32,
+    s: f32,
+) -> TrackSample {
+    let ws = s.rem_euclid(total_length);
+    let n = lut.len();
+    let fidx = ws / lut_step_m;
+    let i0 = (fidx.floor() as usize).min(n - 1);
+    let i1 = (i0 + 1) % n;
+    let t = (fidx - i0 as f32).clamp(0.0, 1.0);
+    let a = &lut[i0];
+    let b = &lut[i1];
+    let tx = a.tangent[0] + (b.tangent[0] - a.tangent[0]) * t;
+    let ty = a.tangent[1] + (b.tangent[1] - a.tangent[1]) * t;
+    let tlen = (tx * tx + ty * ty).sqrt();
+    let tangent = if tlen > 1e-6 {
+        [tx / tlen, ty / tlen]
+    } else {
+        a.tangent
+    };
+    let normal = [tangent[1], -tangent[0]];
+    TrackSample {
+        s: ws,
+        pos: [
+            a.pos[0] + (b.pos[0] - a.pos[0]) * t,
+            a.pos[1] + (b.pos[1] - a.pos[1]) * t,
+        ],
+        elevation: a.elevation + (b.elevation - a.elevation) * t,
+        tangent,
+        normal,
+        curvature: a.curvature + (b.curvature - a.curvature) * t,
+        width_left: a.width_left + (b.width_left - a.width_left) * t,
+        width_right: a.width_right + (b.width_right - a.width_right) * t,
+        barrier_left: a.barrier_left + (b.barrier_left - a.barrier_left) * t,
+        barrier_right: a.barrier_right + (b.barrier_right - a.barrier_right) * t,
+    }
+}
+
+fn distance_to_polyline(x: f32, y: f32, pts: &[PitPoint]) -> f32 {
+    let mut best_d2 = f32::INFINITY;
+    for pair in pts.windows(2) {
+        let ax = pair[0].x;
+        let ay = pair[0].y;
+        let bx = pair[1].x;
+        let by = pair[1].y;
+        let abx = bx - ax;
+        let aby = by - ay;
+        let len2 = abx * abx + aby * aby;
+        let t = if len2 > 1e-6 {
+            (((x - ax) * abx + (y - ay) * aby) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let px = ax + abx * t;
+        let py = ay + aby * t;
+        let dx = x - px;
+        let dy = y - py;
+        best_d2 = best_d2.min(dx * dx + dy * dy);
+    }
+    best_d2.sqrt()
+}
+
+fn is_s_in_pit_span(s: f32, entry: f32, exit: f32) -> bool {
+    if entry <= exit {
+        s >= entry && s <= exit
+    } else {
+        s >= entry || s <= exit
+    }
+}
+
+fn validate_grid_slots(
+    slots: &mut [GridSlot],
+    lut: &[TrackSample],
+    total_length: f32,
+    lut_step_m: f32,
+) -> SimResult<()> {
+    if slots.len() < NUM_CARS || slots.len() > MAX_GRID_SLOTS {
+        return Err(SimError::InvalidTrack(format!(
+            "expected between {NUM_CARS} and {MAX_GRID_SLOTS} grid slots, got {}",
+            slots.len()
+        )));
+    }
+
+    let mut seen_positions = vec![false; slots.len()];
+    let mut world_positions = Vec::with_capacity(slots.len());
+    let mut tangents = Vec::with_capacity(slots.len());
+
+    for (i, slot) in slots.iter().enumerate() {
+        if !slot.s_m.is_finite() || !slot.lateral_offset_m.is_finite() {
+            return Err(SimError::InvalidTrack(format!(
+                "non-finite value in grid slot {i}"
+            )));
+        }
+        if slot.s_m < 0.0 || slot.s_m >= total_length {
+            return Err(SimError::InvalidTrack(format!(
+                "grid slot {i} s_m {} out of range [0, {total_length})",
+                slot.s_m
+            )));
+        }
+        let pos_idx = slot.position as usize;
+        if pos_idx == 0 || pos_idx > slots.len() {
+            return Err(SimError::InvalidTrack(format!(
+                "grid slot {i} position {} out of range 1..={}",
+                slot.position,
+                slots.len()
+            )));
+        }
+        if seen_positions[pos_idx - 1] {
+            return Err(SimError::InvalidTrack(format!(
+                "duplicate grid slot position {}",
+                slot.position
+            )));
+        }
+        seen_positions[pos_idx - 1] = true;
+
+        let sample = sample_lut_linear(lut, total_length, lut_step_m, slot.s_m);
+        if slot.lateral_offset_m - CAR_HALF_WIDTH < -sample.width_left
+            || slot.lateral_offset_m + CAR_HALF_WIDTH > sample.width_right
+        {
+            return Err(SimError::InvalidTrack(format!(
+                "grid slot P{} lateral_offset_m {} exceeds track width [-{}, {}] accounting for car width",
+                slot.position, slot.lateral_offset_m, sample.width_left, sample.width_right
+            )));
+        }
+        world_positions.push([
+            sample.pos[0] + sample.normal[0] * slot.lateral_offset_m,
+            sample.pos[1] + sample.normal[1] * slot.lateral_offset_m,
+        ]);
+        tangents.push(sample.tangent);
+    }
+
+    for i in 0..slots.len() {
+        for j in (i + 1)..slots.len() {
+            let ds = wrapped_arc_distance(slots[i].s_m, slots[j].s_m, total_length);
+            let dlat = (slots[i].lateral_offset_m - slots[j].lateral_offset_m).abs();
+            let dx = world_positions[j][0] - world_positions[i][0];
+            let dy = world_positions[j][1] - world_positions[i][1];
+            let dist = (dx * dx + dy * dy).sqrt();
+            let tangent_dot = tangents[i][0] * tangents[j][0] + tangents[i][1] * tangents[j][1];
+            if (ds < GRID_LONGITUDINAL_CLEARANCE_M && dlat < GRID_LATERAL_CLEARANCE_M)
+                || dist < GRID_LATERAL_CLEARANCE_M
+                || (tangent_dot < 0.85 && dist < GRID_LONGITUDINAL_CLEARANCE_M)
+            {
+                return Err(SimError::InvalidTrack(format!(
+                    "overlapping grid slots P{} and P{} (ds={ds:.2}m, dlat={dlat:.2}m, dist={dist:.2}m, tangent_dot={tangent_dot:.3})",
+                    slots[i].position, slots[j].position
+                )));
+            }
+        }
+    }
+
+    slots.sort_unstable_by_key(|s| s.position);
+    Ok(())
+}
+
+fn validate_pit_boxes(pit: &mut PitLaneData, total_length: f32) -> SimResult<()> {
+    if pit.pit_boxes.len() < NUM_TEAMS || pit.pit_boxes.len() > MAX_PIT_BOXES {
+        return Err(SimError::InvalidTrack(format!(
+            "expected between {NUM_TEAMS} and {MAX_PIT_BOXES} pit boxes, got {}",
+            pit.pit_boxes.len()
+        )));
+    }
+
+    let mut seen_teams = vec![false; pit.pit_boxes.len()];
+    for (i, pb) in pit.pit_boxes.iter().enumerate() {
+        if !pb.s_m.is_finite()
+            || !pb.x.is_finite()
+            || !pb.y.is_finite()
+            || !pb.elevation.is_finite()
+        {
+            return Err(SimError::InvalidTrack(format!(
+                "non-finite value in pit box {i}"
+            )));
+        }
+        if pb.x.abs() > MAX_COORD_ABS_M || pb.y.abs() > MAX_COORD_ABS_M {
+            return Err(SimError::InvalidTrack(format!(
+                "pit box {i} coordinates exceed safe range +/-{MAX_COORD_ABS_M} m"
+            )));
+        }
+        if pb.s_m < 0.0 || pb.s_m >= total_length {
+            return Err(SimError::InvalidTrack(format!(
+                "pit box {i} s_m {} out of range [0, {total_length})",
+                pb.s_m
+            )));
+        }
+        if pb.team_id >= pit.pit_boxes.len() {
+            return Err(SimError::InvalidTrack(format!(
+                "pit box {i} team_id {} out of range 0..{}",
+                pb.team_id,
+                pit.pit_boxes.len()
+            )));
+        }
+        if seen_teams[pb.team_id] {
+            return Err(SimError::InvalidTrack(format!(
+                "duplicate pit box team_id {}",
+                pb.team_id
+            )));
+        }
+        seen_teams[pb.team_id] = true;
+
+        if !is_s_in_pit_span(pb.s_m, pit.pit_entry_s_m, pit.pit_exit_s_m) {
+            return Err(SimError::InvalidTrack(format!(
+                "pit box team {} s_m {} lies outside pit lane span [{}, {}]",
+                pb.team_id, pb.s_m, pit.pit_entry_s_m, pit.pit_exit_s_m
+            )));
+        }
+        let lane_dist = distance_to_polyline(pb.x, pb.y, &pit.pit_lane_points);
+        if lane_dist > PIT_BOX_MAX_DIST_FROM_LANE_M {
+            return Err(SimError::InvalidTrack(format!(
+                "pit box team {} is {lane_dist:.2}m from pit lane polyline (max {PIT_BOX_MAX_DIST_FROM_LANE_M:.1}m)",
+                pb.team_id
+            )));
+        }
+    }
+
+    for i in 0..pit.pit_boxes.len() {
+        for j in (i + 1)..pit.pit_boxes.len() {
+            let a = &pit.pit_boxes[i];
+            let b = &pit.pit_boxes[j];
+            let dx = b.x - a.x;
+            let dy = b.y - a.y;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let ds = wrapped_arc_distance(a.s_m, b.s_m, total_length);
+            if dist < PIT_BOX_MIN_SPACING_M || ds < PIT_BOX_MIN_SPACING_M {
+                return Err(SimError::InvalidTrack(format!(
+                    "overlapping pit boxes for team {} and team {} (dist={dist:.2}m, ds={ds:.2}m)",
+                    a.team_id, b.team_id
+                )));
+            }
+        }
+    }
+
+    pit.pit_boxes.sort_unstable_by_key(|pb| pb.team_id);
+    Ok(())
 }
 
 #[cfg(test)]

@@ -8,18 +8,19 @@ use crate::physics::{
     DAMAGE_SUSPENSION, DEFAULT_FUEL_KG, FIXED_DT, SUBSTEPS, SUBSTEP_DT,
 };
 use crate::telemetry::{
-    CarTelemetry, RaceControlTelemetry, SessionPhase, TelemetryFrame, TrackFlag,
+    CarTelemetry, PitBox, RaceControlTelemetry, SessionPhase, TCamColor, TelemetryFrame, TrackFlag,
 };
 use crate::track::{Track, TrackProjection};
 use crate::tyres::TyreCompound;
 use crate::weather::WeatherState;
+pub use crate::{CARS_PER_TEAM, NUM_CARS, NUM_TEAMS};
 
-pub const NUM_CARS: usize = 15;
 pub const DEFAULT_TOTAL_LAPS: u16 = 53;
+pub const BLUE_FLAG_GAP_SEC: f32 = 1.2;
+pub const DEFAULT_CAR_NUMBERS: [u8; NUM_CARS] = [
+    1, 11, 44, 63, 16, 55, 4, 81, 14, 18, 10, 31, 23, 2, 22, 3, 77, 24, 27, 20,
+];
 
-const GRID_START_BACK_OFFSET_M: f32 = 12.0;
-const GRID_ROW_SPACING_M: f32 = 8.0;
-const GRID_LATERAL_OFFSET_M: f32 = 2.2;
 const COLLISION_CIRCLE_OFFSET_M: f32 = 1.35;
 const COLLISION_CIRCLE_RADIUS_M: f32 = 1.00;
 const ALL_FOUR_WHEELS_MARGIN_M: f32 = 0.95;
@@ -27,11 +28,15 @@ const DRS_DETECTION_WINDOW_SEC: f64 = 1.0;
 
 #[derive(Debug, Clone)]
 pub struct CarRuntimeState {
-    pub car_id: u8,
-    pub team_id: u8,
+    pub car_id: usize,
+    pub team_id: usize,
+    pub teammate_car_id: usize,
+    pub car_number: u8,
+    pub tcam_color: TCamColor,
     pub vehicle: VehicleState,
     pub projection: TrackProjection,
     pub lap: u16,
+    pub crossed_start_line: bool,
     pub sector: u8,
     pub sectors_visited_mask: u8,
     pub total_distance_m: f32,
@@ -43,6 +48,8 @@ pub struct CarRuntimeState {
     pub was_all_four_off: bool,
     pub drs_qualified_zone: Option<usize>,
     pub in_pit: bool,
+    pub is_teammate_in_pit: bool,
+    pub blue_flag_active: bool,
     pub pit_stops: u8,
     pub dnf: bool,
 }
@@ -58,6 +65,7 @@ pub struct SimWorld {
     weather: WeatherState,
     race_control: RaceControlTelemetry,
     cars: [CarRuntimeState; NUM_CARS],
+    pit_boxes: [PitBox; NUM_TEAMS],
     drs_detection_times: Vec<[Option<(u16, f64)>; NUM_CARS]>,
 }
 
@@ -67,15 +75,21 @@ impl SimWorld {
         let weather = WeatherState::new(seed);
         let drs_detection_times = vec![[None; NUM_CARS]; track.drs_zones.len()];
 
+        let pit_boxes: [PitBox; NUM_TEAMS] = std::array::from_fn(|team_id| {
+            let spec = &track.pit_lane.pit_boxes[team_id];
+            PitBox {
+                team_id: spec.team_id,
+                s_m: spec.s_m,
+                pos: [spec.x, spec.y],
+                occupied_by_car_id: None,
+            }
+        });
+
         let cars = std::array::from_fn(|i| {
-            let back_dist = GRID_START_BACK_OFFSET_M + i as f32 * GRID_ROW_SPACING_M;
-            let s = track.wrap_s(track.total_length - back_dist);
+            let slot = &track.grid_slots[i];
+            let s = track.wrap_s(slot.s_m);
             let sample = track.sample_at_s(s);
-            let lat = if i % 2 == 0 {
-                -GRID_LATERAL_OFFSET_M
-            } else {
-                GRID_LATERAL_OFFSET_M
-            };
+            let lat = slot.lateral_offset_m;
             let pos = [
                 sample.pos[0] + sample.normal[0] * lat,
                 sample.pos[1] + sample.normal[1] * lat,
@@ -83,16 +97,36 @@ impl SimWorld {
             let yaw = sample.tangent[1].atan2(sample.tangent[0]);
             let projection = track.project_point(pos[0], pos[1], Some(s));
 
+            let team_id = i / CARS_PER_TEAM;
+            let slot_in_team = i % CARS_PER_TEAM;
+            let teammate_car_id = team_id * CARS_PER_TEAM + (1 - slot_in_team);
+            let tcam_color = if slot_in_team == 0 {
+                TCamColor::Primary
+            } else {
+                TCamColor::Secondary
+            };
+
+            let pre_start = s > 0.5 * track.total_length;
+            let (crossed_start_line, sectors_visited_mask, total_distance_m) = if pre_start {
+                (false, 0b000, -(track.total_length - s))
+            } else {
+                (true, 0b001, s)
+            };
+
             CarRuntimeState {
-                car_id: i as u8,
-                team_id: (i / 3) as u8,
+                car_id: i,
+                team_id,
+                teammate_car_id,
+                car_number: DEFAULT_CAR_NUMBERS[i],
+                tcam_color,
                 vehicle: VehicleState::new(pos, yaw, TyreCompound::Medium, DEFAULT_FUEL_KG),
                 projection,
                 lap: 1,
+                crossed_start_line,
                 sector: track.sector_at_s(s),
-                sectors_visited_mask: 0,
-                total_distance_m: -back_dist,
-                position: (i + 1) as u8,
+                sectors_visited_mask,
+                total_distance_m,
+                position: slot.position,
                 gap_to_leader_sec: 0.0,
                 interval_ahead_sec: 0.0,
                 track_limits_warnings: 0,
@@ -100,6 +134,8 @@ impl SimWorld {
                 was_all_four_off: false,
                 drs_qualified_zone: None,
                 in_pit: false,
+                is_teammate_in_pit: false,
+                blue_flag_active: false,
                 pit_stops: 0,
                 dnf: false,
             }
@@ -116,6 +152,7 @@ impl SimWorld {
             weather,
             race_control: RaceControlTelemetry::default(),
             cars,
+            pit_boxes,
             drs_detection_times,
         }
     }
@@ -146,6 +183,27 @@ impl SimWorld {
 
     pub fn cars_mut(&mut self) -> &mut [CarRuntimeState; NUM_CARS] {
         &mut self.cars
+    }
+
+    pub fn pit_boxes(&self) -> &[PitBox; NUM_TEAMS] {
+        &self.pit_boxes
+    }
+
+    pub fn pit_boxes_mut(&mut self) -> &mut [PitBox; NUM_TEAMS] {
+        &mut self.pit_boxes
+    }
+
+    pub fn set_car_in_pit(&mut self, car_idx: usize, in_pit: bool) -> SimResult<()> {
+        let car = self
+            .cars
+            .get_mut(car_idx)
+            .ok_or(SimError::InvalidCarIndex(car_idx))?;
+        car.in_pit = in_pit;
+        if in_pit {
+            car.blue_flag_active = false;
+        }
+        self.update_pit_boxes_and_double_stack();
+        Ok(())
     }
 
     pub fn set_car_compound(&mut self, car_idx: usize, compound: TyreCompound) -> SimResult<()> {
@@ -211,6 +269,8 @@ impl SimWorld {
 
         self.update_laps_and_track_limits(&prev_s, &any_substep_all_four_off);
         self.update_standings();
+        self.update_pit_boxes_and_double_stack();
+        self.update_blue_flags();
         self.update_drs(&prev_s);
 
         self.build_telemetry_frame()
@@ -284,7 +344,20 @@ impl SimWorld {
         mix_u64(&mut h, self.race_control.wet_race_declared as u64);
         mix_u64(&mut h, self.race_control.drs_globally_enabled as u64);
 
+        for pb in &self.pit_boxes {
+            mix_u64(&mut h, pb.team_id as u64);
+            mix_u64(
+                &mut h,
+                pb.occupied_by_car_id.map(|id| id as u64 + 1).unwrap_or(0),
+            );
+        }
+
         for c in &self.cars {
+            mix_u64(&mut h, c.car_id as u64);
+            mix_u64(&mut h, c.team_id as u64);
+            mix_u64(&mut h, c.teammate_car_id as u64);
+            mix_u64(&mut h, c.car_number as u64);
+            mix_u64(&mut h, c.tcam_color as u64);
             mix_f32(&mut h, c.vehicle.pos[0]);
             mix_f32(&mut h, c.vehicle.pos[1]);
             mix_f32(&mut h, c.vehicle.vel[0]);
@@ -301,6 +374,7 @@ impl SimWorld {
             mix_u64(&mut h, c.vehicle.drs_active as u64);
             mix_u64(&mut h, c.vehicle.damage_flags as u64);
             mix_u64(&mut h, c.lap as u64);
+            mix_u64(&mut h, c.crossed_start_line as u64);
             mix_u64(&mut h, c.sector as u64);
             mix_u64(&mut h, c.sectors_visited_mask as u64);
             mix_u64(&mut h, c.position as u64);
@@ -311,6 +385,8 @@ impl SimWorld {
                 c.drs_qualified_zone.map(|z| z as u64 + 1).unwrap_or(0),
             );
             mix_u64(&mut h, c.in_pit as u64);
+            mix_u64(&mut h, c.is_teammate_in_pit as u64);
+            mix_u64(&mut h, c.blue_flag_active as u64);
             mix_u64(&mut h, c.pit_stops as u64);
             mix_u64(&mut h, c.dnf as u64);
             mix_f32(&mut h, c.penalty_sec);
@@ -325,15 +401,17 @@ impl SimWorld {
         let restitution = 0.25_f32;
         const MAX_SPEED_MPS: f32 = 130.0;
 
-        for _pass in 0..2 {
+        for _pass in 0..4 {
             let mut any_hit = false;
+            let forwards: [[f32; 2]; NUM_CARS] =
+                std::array::from_fn(|k| self.cars[k].vehicle.forward_vec());
             for i in 0..NUM_CARS {
                 for j in (i + 1)..NUM_CARS {
                     if self.cars[i].dnf || self.cars[j].dnf {
                         continue;
                     }
-                    let fi = self.cars[i].vehicle.forward_vec();
-                    let fj = self.cars[j].vehicle.forward_vec();
+                    let fi = forwards[i];
+                    let fj = forwards[j];
                     let pi = self.cars[i].vehicle.pos;
                     let pj = self.cars[j].vehicle.pos;
 
@@ -466,7 +544,7 @@ impl SimWorld {
             );
             let mut last_sample = self.track.sample_at_s(proj.s);
 
-            for _ in 0..2 {
+            for _ in 0..4 {
                 let sample = last_sample;
                 let min_lat = -(sample.barrier_left - CAR_HALF_WIDTH);
                 let max_lat = sample.barrier_right - CAR_HALF_WIDTH;
@@ -575,9 +653,11 @@ impl SimWorld {
             let wrapped_backward =
                 prev_s[i] < len * 0.25 && car.projection.s > len * 0.75 && ds < 0.0;
 
-            // Strict sequential state machine: 0b000 -> (S/F fwd) 0b001 -> (S1->S2) 0b011 -> (S2->S3) 0b111 -> (S/F fwd) lap+1.
+            // Pre-start grid cars cross S/F once to begin lap 1 without triggering a false +1 lap.
             if wrapped_forward {
-                if car.sectors_visited_mask == 0b111 {
+                if !car.crossed_start_line {
+                    car.crossed_start_line = true;
+                } else if car.sectors_visited_mask == 0b111 {
                     car.lap += 1;
                 }
                 car.sectors_visited_mask = 0b001;
@@ -605,7 +685,7 @@ impl SimWorld {
 
     fn update_standings(&mut self) {
         let mut order: [usize; NUM_CARS] = std::array::from_fn(|i| i);
-        order.sort_by(|&a, &b| {
+        order.sort_unstable_by(|&a, &b| {
             self.cars[b]
                 .total_distance_m
                 .total_cmp(&self.cars[a].total_distance_m)
@@ -631,6 +711,67 @@ impl SimWorld {
                 self.cars[car_idx].gap_to_leader_sec = d_leader / ref_speed;
                 self.cars[car_idx].interval_ahead_sec = d_ahead / speed_ahead;
             }
+        }
+    }
+
+    fn update_pit_boxes_and_double_stack(&mut self) {
+        for team_id in 0..NUM_TEAMS {
+            let c0 = team_id * CARS_PER_TEAM;
+            let c1 = c0 + 1;
+            let c0_in = self.cars[c0].in_pit && !self.cars[c0].dnf;
+            let c1_in = self.cars[c1].in_pit && !self.cars[c1].dnf;
+            let current = self.pit_boxes[team_id].occupied_by_car_id;
+
+            let next_occ = match current {
+                Some(occ) if occ == c0 && c0_in => Some(c0),
+                Some(occ) if occ == c1 && c1_in => Some(c1),
+                _ if c0_in => Some(c0),
+                _ if c1_in => Some(c1),
+                _ => None,
+            };
+            self.pit_boxes[team_id].occupied_by_car_id = next_occ;
+        }
+
+        for i in 0..NUM_CARS {
+            let mate = self.cars[i].teammate_car_id;
+            self.cars[i].is_teammate_in_pit = self.cars[mate].in_pit && !self.cars[mate].dnf;
+        }
+    }
+
+    fn update_blue_flags(&mut self) {
+        let len = self.track.total_length;
+        let half_len = 0.5 * len;
+
+        for i in 0..NUM_CARS {
+            if self.cars[i].dnf || self.cars[i].in_pit {
+                self.cars[i].blue_flag_active = false;
+                continue;
+            }
+            let back_s = self.cars[i].projection.s;
+            let back_dist = self.cars[i].total_distance_m;
+            let mut active = false;
+
+            for (j, other) in self.cars.iter().enumerate() {
+                if j == i || other.dnf || other.in_pit {
+                    continue;
+                }
+                let other_speed = other.vehicle.speed_mps;
+                if other_speed <= 1.0 {
+                    continue;
+                }
+                if other.total_distance_m - back_dist < half_len {
+                    continue;
+                }
+                let dist_ahead = (back_s - other.projection.s).rem_euclid(len);
+                if dist_ahead > 0.0 && dist_ahead < half_len {
+                    let gap_sec = dist_ahead / other_speed.max(35.0);
+                    if gap_sec <= BLUE_FLAG_GAP_SEC {
+                        active = true;
+                        break;
+                    }
+                }
+            }
+            self.cars[i].blue_flag_active = active;
         }
     }
 
@@ -730,6 +871,9 @@ impl SimWorld {
             CarTelemetry {
                 car_id: c.car_id,
                 team_id: c.team_id,
+                teammate_car_id: c.teammate_car_id,
+                car_number: c.car_number,
+                tcam_color: c.tcam_color,
                 position: c.position,
                 lap: c.lap,
                 sector: c.sector,
@@ -754,6 +898,8 @@ impl SimWorld {
                 gap_to_leader_sec: c.gap_to_leader_sec,
                 interval_ahead_sec: c.interval_ahead_sec,
                 in_pit: c.in_pit,
+                is_teammate_in_pit: c.is_teammate_in_pit,
+                blue_flag_active: c.blue_flag_active,
                 pit_stops: c.pit_stops,
                 damage_flags: c.vehicle.damage_flags,
                 dnf: c.dnf,
@@ -770,6 +916,7 @@ impl SimWorld {
             weather: self.weather.to_telemetry(),
             race_control: self.race_control.clone(),
             cars,
+            pit_boxes: self.pit_boxes,
         }
     }
 }
