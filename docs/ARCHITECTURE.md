@@ -1,0 +1,178 @@
+# Arsitektur Teknis Monorepo — Super Race
+
+## 1. Struktur Monorepo & Batas Dependensi
+
+Super Race menggunakan arsitektur monorepo Rust + Python dengan pemisahan ketat antara mesin simulasi headless (`sim-core`), jembatan Python (`py-bridge`), dan klien grafis 3D macOS (`super-race-client`).
+
+### 1.1 Tabel Struktur Direktori
+
+| Direktori | Peran Utama | Stack / Tooling |
+| --- | --- | --- |
+| `crates/sim-core` | Mesin simulasi headless murni: fisika F1, geometri & zona lintasan, 5 kompon ban, cuaca dinamis, Race Control, ekstraktor observasi relatif, dan inferensi forward-pass neural network. | Rust murni (`serde`, `rand_chacha`, matematika vektor ringan; nol Bevy/`wgpu`). |
+| `crates/py-bridge` | Binding Python dengan fisika 100% identik dengan `sim-core` untuk pelatihan Gymnasium RL dan evaluasi offline. | Rust + `pyo3` + `maturin`. |
+| `crates/super-race-client` | Aplikasi desktop macOS native: rendering 3D PBR Trackmania, breakable visual destruction, TV Director runtime, HUD telemetri F1, audio worker. | Rust + Bevy ECS + Avian3D/Rapier3D + audio playback thread. |
+| `ml/` | Pelatihan PPO/SAC, Race Engineer AI, TV Director offline RL, fine-tuning LoRA SLM 0.5B–1.5B, Hype Classifier, dan ekspor Piper/Kokoro ONNX TTS. | Python, Gymnasium, PyTorch, Stable-Baselines3, ONNX Runtime. |
+| `assets_pipeline/` | Pipeline CLI otomatis untuk sirkuit GIS/OSM 4 lapis dan 8 kategori aset `.glb` sesuai konvensi node baku. | Blender CLI (`blender --background --python ...`) dengan `bpy`. |
+| `assets/` | Keluaran aset runtime yang di-bundle ke macOS `.app/Contents/Resources/assets` (data sirkuit, `.glb`, bobot inferensi ringan terverifikasi, suara TTS). | GlTF binary `.glb`, JSON/RON track spec, bobot model kompak. |
+| `docs/` | Dokumen master spesifikasi, arsitektur, dan rencana sprint. | Markdown. |
+| `scripts/` | Skrip validasi lingkungan, otomasi ekspor aset, dan packaging macOS. | Bash / Python utilitas. |
+
+### 1.2 Matriks Dependensi Searah
+
+Tanda `YA` berarti baris boleh bergantung pada kolom. Ketidaktergantungan `sim-core` pada lapisan lain bersifat mutlak dan wajib diverifikasi pada setiap PR/sprint.
+
+| Modul Pengimpor \ Modul Tujuan | `sim-core` | `py-bridge` | `super-race-client` | Bevy / `wgpu` / Avian3D | Python / PyTorch |
+| --- | --- | --- | --- | --- | --- |
+| `crates/sim-core` | - | TIDAK | TIDAK | TIDAK | TIDAK |
+| `crates/py-bridge` | YA | - | TIDAK | TIDAK | TIDAK (diekspor sebagai extension Python) |
+| `crates/super-race-client` | YA | TIDAK | - | YA | TIDAK |
+| `ml/` | TIDAK (hanya via `py-bridge`) | YA | TIDAK | TIDAK | YA |
+| `assets_pipeline/` | TIDAK | TIDAK | TIDAK | TIDAK | YA (`bpy` di dalam Blender) |
+
+### 1.3 Model Thread Runtime (Klien macOS)
+
+| Thread | Tanggung Jawab | Komunikasi Antar-Thread |
+| --- | --- | --- |
+| Main / Bevy Render Thread | Rendering 3D 60+ FPS, animasi rig/roda/flap, breakable physics visual, HUD telemetri, input pengguna. | Membaca snapshot `TelemetryFrame` terbaru via bounded channel / double buffer. |
+| Simulation Fixed-Step Loop | Menjalankan `sim-core` 60 Hz deterministik + inferensi Rust 15 pembalap RL + Race Control + Race Engineer AI. | Menerbitkan `TelemetryFrame` setiap tick; menerima perintah konfigurasi sesi. |
+| Commentary SLM & TTS Worker | Menjalankan Hype Classifier, generasi dialog SLM 0.5B–1.5B LoRA, dan sintesis Piper/Kokoro ONNX TTS. | Menerima ringkasan event via bounded queue (drop-oldest jika antrean penuh); mengirim buffer PCM ke Audio Worker. |
+| Audio Playback Worker | Mixing audio mesin prosedural, ambient sirkuit, efek tabrakan, dan antrean vokal komentator tanpa underrun. | Menerima PCM audio chunk via ring buffer lock-free. |
+
+## 2. Determinisme & Fixed Timestep
+
+1. **Fixed Timestep 60 Hz**: Seluruh logika fisika dan aturan balapan berjalan pada interval tetap `FIXED_DT = 1.0 / 60.0` detik (`0.016666... s`). Frame rendering Bevy yang berfluktuasi menggunakan akumulator waktu agar hasil fisika identik di berbagai perangkat keras macOS.
+2. **Sub-stepping Internal**: Untuk menjaga stabilitas tabrakan pada kecepatan tinggi (di atas 90 m/s) dan respon kerb agresif, `sim-core` membagi setiap tick 60 Hz menjadi sub-step fisika internal (baseline 4 sub-step per tick, ekuivalen `240 Hz`) menggunakan parameter dt tetap `FIXED_DT / SUBSTEPS`.
+3. **Seeded RNG**: Seluruh sumber keacakan (dinamika angin, intensitas hujan, variasi grip mikro, domain randomization reset) wajib menggunakan `ChaCha8Rng` dengan seed eksplisit yang disimpan di dalam state sesi sehingga balapan dapat di-replay bit-exact dari seed dan log input.
+4. **Koleksi Deterministik**: Struktur grid menggunakan array berukuran tetap `[CarState; 15]` dan pemetaan terurut menggunakan `BTreeMap` atau array terindeks. **Iterasi `HashMap` maupun `HashSet` dilarang keras di dalam komputasi fisika, pencatatan waktu, maupun Race Control.**
+
+## 3. Skema Kontrak Tunggal `TelemetryFrame`
+
+`TelemetryFrame` adalah satu-satunya struktur kontrak data yang diproduksi `sim-core` setiap tick dan dikonsumsi oleh `py-bridge`, Bevy renderer, Race Engineer AI, TV Director, serta Duo Komentator AI.
+
+### 3.1 `TelemetryFrame` (Root Snapshot)
+
+| Nama Field | Tipe Rust | Satuan / Rentang | Konsumen |
+| --- | --- | --- | --- |
+| `tick` | `u64` | Penghitung tick 60 Hz (`0..`) | `sim-core`, `py-bridge`, `Bevy`, `TV Director`, `Komentator` |
+| `race_time_sec` | `f64` | Detik sejak lampu start padam (`>= 0.0`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `session_phase` | `SessionPhase` | Enum (`Practice`, `Q1`, `Q2`, `Q3`, `Race`, `Podium`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `total_laps` | `u16` | Jumlah lap terjadwal balapan | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
+| `weather` | `WeatherTelemetry` | Struct cuaca real-time & radar | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` (hanya wetness/rain), `Race Engineer`, `TV Director`, `Komentator` |
+| `race_control` | `RaceControlTelemetry` | Struct status bendera & SC/VSC | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` (status aktif), `Race Engineer`, `TV Director`, `Komentator` |
+| `cars` | `[CarTelemetry; 15]` | Array tetap 15 mobil terindeks `car_id` | Seluruh modul sesuai pembatasan field di bagian 3.4 |
+
+### 3.2 `WeatherTelemetry`
+
+| Nama Field | Tipe Rust | Satuan / Rentang | Konsumen |
+| --- | --- | --- | --- |
+| `weather_condition` | `WeatherCondition` | Enum (`Clear`, `Overcast`, `LightRain`, `HeavyRain`) | `sim-core`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `track_wetness` | `f32` | Rasio basah lintasan (`0.0..=1.0`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` (via `CarObservation`), `Race Engineer`, `Komentator` |
+| `rain_intensity` | `f32` | Intensitas curah hujan (`0.0..=1.0`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` (via `CarObservation`), `Race Engineer`, `Komentator` |
+| `drying_line_factor` | `f32` | Progres pembentukan jalur kering di racing line (`0.0..=1.0`) | `sim-core`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `track_temp_c` | `f32` | Derajat Celsius (`5.0..=65.0`) | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
+| `air_temp_c` | `f32` | Derajat Celsius (`0.0..=50.0`) | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
+| `forecast_wetness` | `[f32; 5]` | Probabilitas/estimasi `track_wetness` untuk 1–5 lap ke depan (`0.0..=1.0`) | `Race Engineer`, `Komentator` |
+
+### 3.3 `RaceControlTelemetry`
+
+| Nama Field | Tipe Rust | Satuan / Rentang | Konsumen |
+| --- | --- | --- | --- |
+| `flags` | `RaceFlags` | Struct `{ global: TrackFlag, sectors: [SectorFlag; 3] }` | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` (hanya `local_flag` via `CarObservation`), `Race Engineer`, `TV Director`, `Komentator` |
+| `flags.global` | `TrackFlag` | Enum (`Green`, `Yellow`, `Vsc`, `SafetyCar`, `RedFlag`, `Checkered`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `flags.sectors` | `[SectorFlag; 3]` | Status per sektor (`Clear`, `Yellow`, `DoubleYellow`) | `sim-core`, `py-bridge`, `Bevy`, `TV Director`, `Komentator` |
+| `start_lights_lit` | `u8` | Jumlah lampu start merah menyala (`0..=5`) | `sim-core`, `Bevy`, `TV Director`, `Komentator` |
+| `wet_race_declared` | `bool` | `true` jika kewajiban 2 kompon kering digugurkan | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
+| `drs_globally_enabled` | `bool` | `true` mulai lap 3 saat trek kering dan tidak ada SC/VSC/Red Flag | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` (via `CarObservation`), `Race Engineer`, `Komentator` |
+| `safety_car_active` | `bool` | `true` saat Safety Car fisik berada di lintasan | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `vsc_delta_target_sec` | `f32` | Batas delta waktu positif saat VSC aktif (`>= 0.0`) | `sim-core`, `py-bridge`, `RL Driver` (via `CarObservation`), `Race Engineer`, `Bevy` |
+
+### 3.4 `CarTelemetry` (Per Mobil)
+
+| Nama Field | Tipe Rust | Satuan / Rentang | Konsumen |
+| --- | --- | --- | --- |
+| `car_id` | `u8` | Indeks mobil (`0..=14`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `team_id` | `u8` | Indeks tim (`0..=4`) | `sim-core`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `position` | `u8` | Posisi balapan live (`1..=15`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `lap` | `u16` | Nomor lap saat ini (`>= 1`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `Komentator` |
+| `sector` | `u8` | Sektor aktif (`1..=3`) | `sim-core`, `py-bridge`, `Bevy`, `TV Director`, `Komentator` |
+| `s_distance` | `f32` | Jarak sepanjang centerline sirkuit (`m`, `0.0..track_len`) | `sim-core`, `py-bridge`, `Race Engineer`, `TV Director` |
+| `lateral_offset` | `f32` | Offset tegak lurus dari centerline (`m`, negatif kiri / positif kanan) | `sim-core`, `py-bridge`, `RL Driver`, `TV Director` |
+| `speed_mps` | `f32` | Kecepatan longitudinal (`m/s`, `>= 0.0`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Race Engineer`, `TV Director`, `Komentator` |
+| `throttle` | `f32` | Input gas (`0.0..=1.0`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `TV Director` |
+| `brake` | `f32` | Input rem (`0.0..=1.0`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `TV Director` |
+| `steer` | `f32` | Input setir ternormalisasi (`-1.0..=1.0`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` |
+| `gear` | `u8` | Gigi transmisi (`0` netral/mundur, `1..=8` maju) | `sim-core`, `Bevy`, `TV Director`, `Komentator` |
+| `rpm` | `f32` | Putaran mesin (`rpm`, `0.0..=15000.0`) | `sim-core`, `Bevy`, `TV Director` |
+| `drs_available` | `bool` | Mobil lolos deteksi `< 1.0 s` dan DRS diizinkan | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Komentator` |
+| `drs_active` | `bool` | Flap DRS sedang terbuka secara aktif | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `TV Director`, `Komentator` |
+| `tyre_compound` | `TyreCompound` | Enum (`Soft`, `Medium`, `Hard`, `Intermediate`, `FullWet`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Race Engineer`, `Komentator` |
+| `tyre_wear` | `f32` | Sisa umur ban (`1.0` baru hingga `0.0` habis) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Race Engineer`, `Komentator` |
+| `tyre_temp_c` | `f32` | Suhu rata-rata permukaan ban (`°C`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Race Engineer`, `Komentator` |
+| `fuel_kg` | `f32` | Sisa bahan bakar (`kg`, `0.0..=110.0`) | `sim-core`, `py-bridge`, `RL Driver`, `Race Engineer`, `Bevy` |
+| `surface_zone` | `SurfaceZone` | Enum (`CleanAsphalt`, `RubberedLine`, `WetLine`, `Kerb`, `Grass`, `GravelTrap`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `TV Director`, `Komentator` |
+| `slip_angle_rad` | `f32` | Sudut slip lateral ban/kendaraan (`rad`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` |
+| `track_limits_warnings` | `u8` | Jumlah pelanggaran track limits kumulatif | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
+| `penalty_sec` | `f32` | Akumulasi penalti waktu aktif (`s`, kelipatan `5.0`) | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
+| `gap_to_leader_sec` | `f32` | Selisih waktu terhadap P1 (`s`, `>= 0.0`) | `sim-core`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `interval_ahead_sec` | `f32` | Selisih waktu terhadap mobil tepat di depan (`s`, `>= 0.0`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Race Engineer`, `TV Director`, `Komentator` |
+| `in_pit` | `bool` | `true` ketika mobil berada di dalam pit lane atau kotak pit | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `pit_stops` | `u8` | Total pit stop yang sudah diselesaikan | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
+| `damage_flags` | `u16` | Bitmask kerusakan (`0x01` sayap depan, `0x02` sayap belakang, `0x04` suspensi) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Race Engineer`, `TV Director`, `Komentator` |
+| `dnf` | `bool` | `true` apabila mobil tersingkir permanen | `sim-core`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `world_pos_xyz` | `[f32; 3]` | Koordinat dunia `(x, y, z)` meter (`Bevy` Y-up) | **HANYA** `Bevy`, `TV Director`, dan visualisasi. **DILARANG** masuk observasi `RL Driver`. |
+| `world_yaw_rad` | `f32` | Orientasi yaw absolut dunia (`rad`, `-PI..=PI`) | **HANYA** `Bevy`, `TV Director`, dan visualisasi. **DILARANG** masuk observasi `RL Driver`. |
+
+### 3.5 Skema `CarObservation` (Pemisahan Tegas Observasi RL Driver)
+
+`CarObservation` adalah struct **terpisah secara tipe dan memori** dari `TelemetryFrame`. Ekstraktor di `crates/sim-core` hanya membaca state relatif ego-kendaraan dan **tidak memiliki field maupun akses ke** `world_pos_xyz`, `world_yaw_rad`, atau koordinat absolut `(x, y)`. Uji unit otomatis di `sim-core` wajib memverifikasi bahwa translasi atau rotasi global lintasan menghasilkan vektor `CarObservation` yang identik.
+
+| Nama Field (`CarObservation`) | Tipe Rust | Satuan / Rentang | Keterangan |
+| --- | --- | --- | --- |
+| `lateral_offset` | `f32` | Meter dari centerline | Negatif kiri, positif kanan. |
+| `heading_error_rad` | `f32` | Radian (`-PI..=PI`) | Selisih arah mobil terhadap tangen centerline lokal. |
+| `speed_mps` | `f32` | `m/s` (`>= 0.0`) | Kecepatan longitudinal kendaraan. |
+| `slip_angle_rad` | `f32` | Radian | Sudut slip lateral ban/kendaraan. |
+| `lookahead_curvature` | `[f32; 10]` | `1/m` | Kurvatur lintasan pada 10 titik jarak relatif ke depan. |
+| `dist_to_left_edge_m` | `f32` | Meter | Jarak tegak lurus ke garis putih kiri. |
+| `dist_to_right_edge_m` | `f32` | Meter | Jarak tegak lurus ke garis putih kanan. |
+| `tyre_compound` | `TyreCompound` | Enum (`Soft..=FullWet`) | Di-encode one-hot saat inferensi MLP/PPO/SAC. |
+| `tyre_wear` | `f32` | `0.0..=1.0` | Sisa umur ban. |
+| `tyre_temp_c` | `f32` | `°C` | Suhu permukaan ban. |
+| `fuel_kg` | `f32` | `0.0..=110.0` | Sisa bahan bakar. |
+| `surface_zone` | `SurfaceZone` | Enum (6 zona) | Zona permukaan di bawah roda dominan. |
+| `drs_available` | `bool` | Boolean | Hak aktivasi DRS di zona saat ini. |
+| `drs_active` | `bool` | Boolean | Status bukaan flap DRS saat ini. |
+| `track_wetness` | `f32` | `0.0..=1.0` | Kebasahan lintasan di posisi lokal mobil. |
+| `rain_intensity` | `f32` | `0.0..=1.0` | Intensitas hujan saat ini. |
+| `local_flag` | `SectorFlag` | Enum (`Clear`, `Yellow`, `DoubleYellow`) | Status bendera sektor tempat mobil berada. |
+| `vsc_delta_target_sec` | `f32` | Detik (`>= 0.0`) | Target delta kecepatan saat VSC aktif. |
+| `nearest_rivals` | `[RelativeRival; 4]` | Array relatif | 4 mobil terdekat dengan `{ delta_s_m: f32, delta_lat_m: f32, delta_speed_mps: f32, active: bool }`. |
+
+### 3.6 Matriks Validasi Konsumen AI
+
+| Sistem AI | Kontrak Input | Field Wajib Terverifikasi |
+| --- | --- | --- |
+| **RL Driver (15 Pembalap)** | `CarObservation` (terpisah dari `TelemetryFrame`) | Fitur relatif ego + `nearest_rivals`; **nol** koordinat absolut (`world_pos_xyz`, `world_yaw_rad`, `(x, y)` dilarang). |
+| **Race Engineer AI** | `TelemetryFrame` | `tyre_wear`, `tyre_temp_c`, `tyre_compound`, `fuel_kg`, `track_wetness`, `forecast_wetness` (1–5 lap), `gap_to_leader_sec`, `interval_ahead_sec`, `pit_stops`. |
+| **AI TV Director** | `TelemetryFrame` | `s_distance`, `position`, `interval_ahead_sec`, `speed_mps`, `drs_active`, `damage_flags`, `flags`, `world_pos_xyz`. |
+| **Duo Komentator AI** | `TelemetryFrame` | `lap`, `sector`, `track_limits_warnings`, `penalty_sec`, `dnf`, `in_pit`, `weather_condition`, `flags`. |
+
+## 4. Strategi Asset & Model Path Resolution (macOS `.app`/`.dmg`)
+
+Untuk menjamin biner `super-race-client` bekerja konsisten baik saat dijalankan lewat `cargo run --release` maupun ketika dibungkus ke dalam `SuperRace.app` di dalam berkas `.dmg`, seluruh pemuatan aset dan bobot model wajib melalui satu fungsi resolver terpusat berbasis `std::env::current_exe()`:
+
+1. **Prioritas 1 — Environment Override**: Jika variabel lingkungan `SUPER_RACE_ASSETS_DIR` terisi dan direktori tersebut ada, gunakan path itu. Diperuntukkan bagi pengujian CI, evaluasi headless, dan debugging aset eksternal.
+2. **Prioritas 2 — Bundle macOS `.app`**: Ambil direktori induk dari `std::env::current_exe()` (misalnya `SuperRace.app/Contents/MacOS`), lalu periksa `<exe_dir>/../Resources/assets`. Jika direktori tersebut ada, gunakan sebagai root aset resmi.
+3. **Prioritas 3 — Fallback Pengembangan**: Jika kedua path di atas tidak ditemukan, periksa `<cwd>/assets` dan telusuri naik dari `<exe_dir>` menuju direktori workspace (`<workspace_root>/assets`) agar perintah `cargo run --release` dari root monorepo maupun subdirektori crate tetap berjalan tanpa konfigurasi tambahan.
+4. **Kegagalan Eksplisit**: Jika seluruh kandidat gagal, aplikasi wajib mengembalikan error diagnostik yang menyebutkan seluruh path yang sudah diperiksa (dilarang jatuh diam-diam ke aset kosong atau panic tanpa konteks).
+
+Struktur runtime yang diharapkan di bawah root `assets/`:
+
+| Subdirektori | Isi |
+| --- | --- |
+| `assets/tracks/<track_id>/` | File geometri `.glb`, definisi centerline/sektor/surface zone, dan metadata kamera statis. |
+| `assets/vehicles/` | Mesh `.glb` mobil F1 modular breakable, 15 tekstur livery, Safety Car, dan driver hybrid rig. |
+| `assets/props/` | Starting lights, LED marshal, kerb/barrier modular, papan jarak pengereman, podium, piala, dan penonton instanced. |
+| `assets/models/rl/` | Bobot inferensi ringan untuk 15 kebijakan pembalap F1 (format biner ringkas terbaca langsung oleh Rust murni). |
+| `assets/models/director/` | Bobot model AI TV Director dan konfigurasi anti-jitter. |
+| `assets/models/commentary/` | Bobot SLM 0.5B–1.5B LoRA terkuantisasi, Hype Classifier, dan suara Piper/Kokoro ONNX TTS. |

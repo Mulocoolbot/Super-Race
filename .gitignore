@@ -1,0 +1,45 @@
+# Rust
+target/
+**/*.rs.bk
+# Cargo.lock sengaja tetap di-track karena ini adalah monorepo aplikasi/binary.
+
+# Python & ML
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+*.ckpt
+*.pt
+*.pth
+*.onnx
+*.safetensors
+*.bin
+wandb/
+mlruns/
+runs/
+tensorboard/
+ml/checkpoints/
+ml/datasets/raw/
+
+# Blender & Visual QA
+*.blend1
+*.blend2
+qa_renders/
+*.exr
+
+# macOS & Packaging
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+dist/*.dmg
+dist/*.app/
+
+# Secrets & Logs
+.env
+.env.*
+*.log
+*.tmp
+.cache/
