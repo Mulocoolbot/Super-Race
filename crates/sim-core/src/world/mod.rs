@@ -1,0 +1,775 @@
+use rand::SeedableRng;
+use rand_chacha::ChaCha8Rng;
+
+use crate::error::{SimError, SimResult};
+use crate::observation::{extract_observation, CarObservation};
+use crate::physics::{
+    wrap_pi, CarAction, VehicleState, CAR_HALF_WIDTH, DAMAGE_FRONT_WING, DAMAGE_REAR_WING,
+    DAMAGE_SUSPENSION, DEFAULT_FUEL_KG, FIXED_DT, SUBSTEPS, SUBSTEP_DT,
+};
+use crate::telemetry::{
+    CarTelemetry, RaceControlTelemetry, SessionPhase, TelemetryFrame, TrackFlag,
+};
+use crate::track::{Track, TrackProjection};
+use crate::tyres::TyreCompound;
+use crate::weather::WeatherState;
+
+pub const NUM_CARS: usize = 15;
+pub const DEFAULT_TOTAL_LAPS: u16 = 53;
+
+const GRID_START_BACK_OFFSET_M: f32 = 12.0;
+const GRID_ROW_SPACING_M: f32 = 8.0;
+const GRID_LATERAL_OFFSET_M: f32 = 2.2;
+const COLLISION_CIRCLE_OFFSET_M: f32 = 1.35;
+const COLLISION_CIRCLE_RADIUS_M: f32 = 1.00;
+const ALL_FOUR_WHEELS_MARGIN_M: f32 = 0.95;
+const DRS_DETECTION_WINDOW_SEC: f64 = 1.0;
+
+#[derive(Debug, Clone)]
+pub struct CarRuntimeState {
+    pub car_id: u8,
+    pub team_id: u8,
+    pub vehicle: VehicleState,
+    pub projection: TrackProjection,
+    pub lap: u16,
+    pub sector: u8,
+    pub sectors_visited_mask: u8,
+    pub total_distance_m: f32,
+    pub position: u8,
+    pub gap_to_leader_sec: f32,
+    pub interval_ahead_sec: f32,
+    pub track_limits_warnings: u8,
+    pub penalty_sec: f32,
+    pub was_all_four_off: bool,
+    pub drs_qualified_zone: Option<usize>,
+    pub in_pit: bool,
+    pub pit_stops: u8,
+    pub dnf: bool,
+}
+
+pub struct SimWorld {
+    track: Track,
+    seed: u64,
+    rng: ChaCha8Rng,
+    tick: u64,
+    race_time_sec: f64,
+    session_phase: SessionPhase,
+    total_laps: u16,
+    weather: WeatherState,
+    race_control: RaceControlTelemetry,
+    cars: [CarRuntimeState; NUM_CARS],
+    drs_detection_times: Vec<[Option<(u16, f64)>; NUM_CARS]>,
+}
+
+impl SimWorld {
+    pub fn new(track: Track, seed: u64) -> Self {
+        let rng = ChaCha8Rng::seed_from_u64(seed);
+        let weather = WeatherState::new(seed);
+        let drs_detection_times = vec![[None; NUM_CARS]; track.drs_zones.len()];
+
+        let cars = std::array::from_fn(|i| {
+            let back_dist = GRID_START_BACK_OFFSET_M + i as f32 * GRID_ROW_SPACING_M;
+            let s = track.wrap_s(track.total_length - back_dist);
+            let sample = track.sample_at_s(s);
+            let lat = if i % 2 == 0 {
+                -GRID_LATERAL_OFFSET_M
+            } else {
+                GRID_LATERAL_OFFSET_M
+            };
+            let pos = [
+                sample.pos[0] + sample.normal[0] * lat,
+                sample.pos[1] + sample.normal[1] * lat,
+            ];
+            let yaw = sample.tangent[1].atan2(sample.tangent[0]);
+            let projection = track.project_point(pos[0], pos[1], Some(s));
+
+            CarRuntimeState {
+                car_id: i as u8,
+                team_id: (i / 3) as u8,
+                vehicle: VehicleState::new(pos, yaw, TyreCompound::Medium, DEFAULT_FUEL_KG),
+                projection,
+                lap: 1,
+                sector: track.sector_at_s(s),
+                sectors_visited_mask: 0,
+                total_distance_m: -back_dist,
+                position: (i + 1) as u8,
+                gap_to_leader_sec: 0.0,
+                interval_ahead_sec: 0.0,
+                track_limits_warnings: 0,
+                penalty_sec: 0.0,
+                was_all_four_off: false,
+                drs_qualified_zone: None,
+                in_pit: false,
+                pit_stops: 0,
+                dnf: false,
+            }
+        });
+
+        Self {
+            track,
+            seed,
+            rng,
+            tick: 0,
+            race_time_sec: 0.0,
+            session_phase: SessionPhase::Race,
+            total_laps: DEFAULT_TOTAL_LAPS,
+            weather,
+            race_control: RaceControlTelemetry::default(),
+            cars,
+            drs_detection_times,
+        }
+    }
+
+    pub fn track(&self) -> &Track {
+        &self.track
+    }
+
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    pub fn tick(&self) -> u64 {
+        self.tick
+    }
+
+    pub fn weather(&self) -> &WeatherState {
+        &self.weather
+    }
+
+    pub fn weather_mut(&mut self) -> &mut WeatherState {
+        &mut self.weather
+    }
+
+    pub fn cars(&self) -> &[CarRuntimeState; NUM_CARS] {
+        &self.cars
+    }
+
+    pub fn cars_mut(&mut self) -> &mut [CarRuntimeState; NUM_CARS] {
+        &mut self.cars
+    }
+
+    pub fn set_car_compound(&mut self, car_idx: usize, compound: TyreCompound) -> SimResult<()> {
+        let car = self
+            .cars
+            .get_mut(car_idx)
+            .ok_or(SimError::InvalidCarIndex(car_idx))?;
+        car.vehicle.tyres.compound = compound;
+        car.vehicle.tyres.wear = 0.0;
+        car.vehicle.tyres.temp_c = compound.optimal_temp_midpoint_c() - 10.0;
+        Ok(())
+    }
+
+    pub fn step(&mut self, actions: &[CarAction; NUM_CARS]) -> TelemetryFrame {
+        let sanitized: [CarAction; NUM_CARS] = std::array::from_fn(|i| actions[i].sanitized());
+        let prev_s: [f32; NUM_CARS] = std::array::from_fn(|i| self.cars[i].projection.s);
+        let mut any_substep_all_four_off = [false; NUM_CARS];
+
+        for _ in 0..SUBSTEPS {
+            let wetness = self.weather.track_wetness;
+            let drying_line = self.weather.drying_line_dryness;
+            let air_temp = self.weather.ambient_temp_c;
+            let track_temp = self.weather.track_temp_c;
+
+            for i in 0..NUM_CARS {
+                let car = &mut self.cars[i];
+                if car.dnf {
+                    continue;
+                }
+                let surface = car.projection.surface_zone;
+                car.vehicle.step_substep(
+                    sanitized[i],
+                    SUBSTEP_DT,
+                    surface,
+                    wetness,
+                    drying_line,
+                    air_temp,
+                    track_temp,
+                );
+            }
+
+            self.resolve_car_collisions();
+            self.resolve_barrier_collisions_and_project(&mut any_substep_all_four_off);
+        }
+
+        self.tick += 1;
+        self.race_time_sec = self.tick as f64 * FIXED_DT as f64;
+
+        let racing_line_cars = self
+            .cars
+            .iter()
+            .filter(|c| {
+                !c.dnf
+                    && matches!(
+                        c.projection.surface_zone,
+                        crate::track::SurfaceZone::RubberedLine
+                    )
+            })
+            .count() as u32;
+        self.weather
+            .step(FIXED_DT, self.race_time_sec, racing_line_cars);
+        self.race_control.wet_race_declared = self.weather.track_wetness >= 0.30;
+
+        self.update_laps_and_track_limits(&prev_s, &any_substep_all_four_off);
+        self.update_standings();
+        self.update_drs(&prev_s);
+
+        self.build_telemetry_frame()
+    }
+
+    pub fn try_observe_car(&self, car_idx: usize) -> SimResult<CarObservation> {
+        let car = self
+            .cars
+            .get(car_idx)
+            .ok_or(SimError::InvalidCarIndex(car_idx))?;
+        let rivals_pos: [[f32; 2]; NUM_CARS] = std::array::from_fn(|i| self.cars[i].vehicle.pos);
+        Ok(extract_observation(
+            &self.track,
+            car_idx,
+            &car.vehicle,
+            &car.projection,
+            &rivals_pos,
+            self.weather.track_wetness,
+            self.weather.drying_line_dryness,
+        ))
+    }
+
+    pub fn observe_car(&self, car_idx: usize) -> CarObservation {
+        self.try_observe_car(car_idx)
+            .expect("car_idx must be within 0..NUM_CARS")
+    }
+
+    pub fn observe_all(&self) -> [CarObservation; NUM_CARS] {
+        let rivals_pos: [[f32; 2]; NUM_CARS] = std::array::from_fn(|i| self.cars[i].vehicle.pos);
+        std::array::from_fn(|i| {
+            let car = &self.cars[i];
+            extract_observation(
+                &self.track,
+                i,
+                &car.vehicle,
+                &car.projection,
+                &rivals_pos,
+                self.weather.track_wetness,
+                self.weather.drying_line_dryness,
+            )
+        })
+    }
+
+    /// Deterministic FNV-1a 64-bit hash of the full numeric simulation state.
+    pub fn state_hash(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mix_u64 = |state: &mut u64, v: u64| {
+            for b in v.to_le_bytes() {
+                *state ^= b as u64;
+                *state = state.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        let mix_f32 = |state: &mut u64, v: f32| {
+            let canon = if v == 0.0 { 0.0_f32 } else { v };
+            mix_u64(state, canon.to_bits() as u64);
+        };
+
+        mix_u64(&mut h, self.seed);
+        mix_u64(&mut h, self.tick);
+        mix_u64(&mut h, self.race_time_sec.to_bits());
+        mix_u64(&mut h, self.rng.get_word_pos() as u64);
+        mix_u64(&mut h, self.weather.condition.as_u8() as u64);
+        mix_f32(&mut h, self.weather.rain_intensity);
+        mix_f32(&mut h, self.weather.track_wetness);
+        mix_f32(&mut h, self.weather.drying_line_dryness);
+        mix_f32(&mut h, self.weather.ambient_temp_c);
+        mix_f32(&mut h, self.weather.track_temp_c);
+        for &fw in &self.weather.forecast_wetness {
+            mix_f32(&mut h, fw);
+        }
+        mix_u64(&mut h, self.race_control.wet_race_declared as u64);
+        mix_u64(&mut h, self.race_control.drs_globally_enabled as u64);
+
+        for c in &self.cars {
+            mix_f32(&mut h, c.vehicle.pos[0]);
+            mix_f32(&mut h, c.vehicle.pos[1]);
+            mix_f32(&mut h, c.vehicle.vel[0]);
+            mix_f32(&mut h, c.vehicle.vel[1]);
+            mix_f32(&mut h, c.vehicle.yaw);
+            mix_f32(&mut h, c.vehicle.yaw_rate);
+            mix_f32(&mut h, c.vehicle.rpm);
+            mix_f32(&mut h, c.vehicle.slip_angle_rad);
+            mix_f32(&mut h, c.vehicle.fuel_kg);
+            mix_f32(&mut h, c.vehicle.tyres.wear);
+            mix_f32(&mut h, c.vehicle.tyres.temp_c);
+            mix_u64(&mut h, c.vehicle.gear as u64);
+            mix_u64(&mut h, c.vehicle.drs_available as u64);
+            mix_u64(&mut h, c.vehicle.drs_active as u64);
+            mix_u64(&mut h, c.vehicle.damage_flags as u64);
+            mix_u64(&mut h, c.lap as u64);
+            mix_u64(&mut h, c.sector as u64);
+            mix_u64(&mut h, c.sectors_visited_mask as u64);
+            mix_u64(&mut h, c.position as u64);
+            mix_u64(&mut h, c.track_limits_warnings as u64);
+            mix_u64(&mut h, c.was_all_four_off as u64);
+            mix_u64(
+                &mut h,
+                c.drs_qualified_zone.map(|z| z as u64 + 1).unwrap_or(0),
+            );
+            mix_u64(&mut h, c.in_pit as u64);
+            mix_u64(&mut h, c.pit_stops as u64);
+            mix_u64(&mut h, c.dnf as u64);
+            mix_f32(&mut h, c.penalty_sec);
+            mix_f32(&mut h, c.total_distance_m);
+        }
+        h
+    }
+
+    fn resolve_car_collisions(&mut self) {
+        let min_dist = 2.0 * COLLISION_CIRCLE_RADIUS_M;
+        let min_dist2 = min_dist * min_dist;
+        let restitution = 0.25_f32;
+        const MAX_SPEED_MPS: f32 = 130.0;
+
+        for _pass in 0..2 {
+            let mut any_hit = false;
+            for i in 0..NUM_CARS {
+                for j in (i + 1)..NUM_CARS {
+                    if self.cars[i].dnf || self.cars[j].dnf {
+                        continue;
+                    }
+                    let fi = self.cars[i].vehicle.forward_vec();
+                    let fj = self.cars[j].vehicle.forward_vec();
+                    let pi = self.cars[i].vehicle.pos;
+                    let pj = self.cars[j].vehicle.pos;
+
+                    // Broadphase reject before checking 2x2 body capsules.
+                    let cdx = pj[0] - pi[0];
+                    let cdy = pj[1] - pi[1];
+                    if cdx * cdx + cdy * cdy > 6.0 * 6.0 {
+                        continue;
+                    }
+
+                    let mut best_pen = 0.0_f32;
+                    let mut best_n = [1.0_f32, 0.0_f32];
+                    let mut hit_front_i = false;
+                    let mut hit_front_j = false;
+
+                    for si in [-1.0_f32, 1.0_f32] {
+                        let ci = [
+                            pi[0] + fi[0] * si * COLLISION_CIRCLE_OFFSET_M,
+                            pi[1] + fi[1] * si * COLLISION_CIRCLE_OFFSET_M,
+                        ];
+                        for sj in [-1.0_f32, 1.0_f32] {
+                            let cj = [
+                                pj[0] + fj[0] * sj * COLLISION_CIRCLE_OFFSET_M,
+                                pj[1] + fj[1] * sj * COLLISION_CIRCLE_OFFSET_M,
+                            ];
+                            let dx = cj[0] - ci[0];
+                            let dy = cj[1] - ci[1];
+                            let d2 = dx * dx + dy * dy;
+                            if d2 < min_dist2 {
+                                let d = d2.sqrt();
+                                let pen = min_dist - d;
+                                if pen > best_pen {
+                                    best_pen = pen;
+                                    best_n = if d > 1e-4 {
+                                        [dx / d, dy / d]
+                                    } else {
+                                        [1.0, 0.0]
+                                    };
+                                    hit_front_i = si > 0.0;
+                                    hit_front_j = sj > 0.0;
+                                }
+                            }
+                        }
+                    }
+
+                    if best_pen <= 0.0 {
+                        continue;
+                    }
+                    any_hit = true;
+
+                    let sep = 0.5 * best_pen + 0.002;
+                    self.cars[i].vehicle.pos[0] -= best_n[0] * sep;
+                    self.cars[i].vehicle.pos[1] -= best_n[1] * sep;
+                    self.cars[j].vehicle.pos[0] += best_n[0] * sep;
+                    self.cars[j].vehicle.pos[1] += best_n[1] * sep;
+
+                    let rvx = self.cars[j].vehicle.vel[0] - self.cars[i].vehicle.vel[0];
+                    let rvy = self.cars[j].vehicle.vel[1] - self.cars[i].vehicle.vel[1];
+                    let vn = rvx * best_n[0] + rvy * best_n[1];
+                    if vn >= 0.0 {
+                        continue;
+                    }
+
+                    let inv_mi = 1.0 / self.cars[i].vehicle.mass_kg();
+                    let inv_mj = 1.0 / self.cars[j].vehicle.mass_kg();
+                    let imp = ((-(1.0 + restitution) * vn) / (inv_mi + inv_mj)).min(180_000.0);
+
+                    self.cars[i].vehicle.vel[0] -= imp * inv_mi * best_n[0];
+                    self.cars[i].vehicle.vel[1] -= imp * inv_mi * best_n[1];
+                    self.cars[j].vehicle.vel[0] += imp * inv_mj * best_n[0];
+                    self.cars[j].vehicle.vel[1] += imp * inv_mj * best_n[1];
+
+                    for idx in [i, j] {
+                        let v = &mut self.cars[idx].vehicle;
+                        if !v.vel[0].is_finite() || !v.vel[1].is_finite() {
+                            v.vel = [0.0, 0.0];
+                        }
+                        let spd = (v.vel[0] * v.vel[0] + v.vel[1] * v.vel[1]).sqrt();
+                        if spd > MAX_SPEED_MPS {
+                            let s = MAX_SPEED_MPS / spd;
+                            v.vel[0] *= s;
+                            v.vel[1] *= s;
+                            v.speed_mps = MAX_SPEED_MPS;
+                        } else {
+                            v.speed_mps = spd;
+                        }
+                        v.yaw_rate *= 0.85;
+                    }
+
+                    let impact_speed = -vn;
+                    if impact_speed > 6.0 {
+                        self.cars[i].vehicle.damage_flags |= if hit_front_i {
+                            DAMAGE_FRONT_WING
+                        } else {
+                            DAMAGE_REAR_WING
+                        };
+                        self.cars[j].vehicle.damage_flags |= if hit_front_j {
+                            DAMAGE_FRONT_WING
+                        } else {
+                            DAMAGE_REAR_WING
+                        };
+                    }
+                    if impact_speed > 14.0 {
+                        self.cars[i].vehicle.damage_flags |= DAMAGE_SUSPENSION;
+                        self.cars[j].vehicle.damage_flags |= DAMAGE_SUSPENSION;
+                    }
+                }
+            }
+            if !any_hit {
+                break;
+            }
+        }
+    }
+
+    fn resolve_barrier_collisions_and_project(
+        &mut self,
+        any_substep_all_four_off: &mut [bool; NUM_CARS],
+    ) {
+        let wetness = self.weather.track_wetness;
+        let restitution = 0.15_f32;
+        let mu_wall = 0.65_f32;
+        const MAX_SPEED_MPS: f32 = 130.0;
+
+        for (i, car) in self.cars.iter_mut().enumerate() {
+            let mut proj = self.track.project_point_with_wetness(
+                car.vehicle.pos[0],
+                car.vehicle.pos[1],
+                Some(car.projection.s),
+                wetness,
+            );
+            let mut last_sample = self.track.sample_at_s(proj.s);
+
+            for _ in 0..2 {
+                let sample = last_sample;
+                let min_lat = -(sample.barrier_left - CAR_HALF_WIDTH);
+                let max_lat = sample.barrier_right - CAR_HALF_WIDTH;
+
+                if proj.lateral_offset >= min_lat && proj.lateral_offset <= max_lat {
+                    break;
+                }
+
+                let clamped_lat = proj.lateral_offset.clamp(min_lat, max_lat);
+                let hit_right = proj.lateral_offset > max_lat;
+                let inward_n = if hit_right {
+                    [-sample.normal[0], -sample.normal[1]]
+                } else {
+                    sample.normal
+                };
+
+                car.vehicle.pos = [
+                    sample.pos[0] + sample.normal[0] * clamped_lat,
+                    sample.pos[1] + sample.normal[1] * clamped_lat,
+                ];
+
+                let vn = car.vehicle.vel[0] * inward_n[0] + car.vehicle.vel[1] * inward_n[1];
+                if vn < 0.0 {
+                    let impact_speed = -vn;
+                    let dv = -(1.0 + restitution) * vn;
+                    car.vehicle.vel[0] += inward_n[0] * dv;
+                    car.vehicle.vel[1] += inward_n[1] * dv;
+
+                    // Coulomb wall friction proportional to normal impact impulse sheds kinetic energy safely.
+                    let vt = car.vehicle.vel[0] * sample.tangent[0]
+                        + car.vehicle.vel[1] * sample.tangent[1];
+                    let vn_after =
+                        car.vehicle.vel[0] * inward_n[0] + car.vehicle.vel[1] * inward_n[1];
+                    let friction_dv = mu_wall * dv;
+                    let vt_scrub = if vt.abs() <= friction_dv {
+                        0.0
+                    } else {
+                        (vt - vt.signum() * friction_dv) * 0.92
+                    };
+                    car.vehicle.vel = [
+                        sample.tangent[0] * vt_scrub + inward_n[0] * vn_after,
+                        sample.tangent[1] * vt_scrub + inward_n[1] * vn_after,
+                    ];
+                    if !car.vehicle.vel[0].is_finite() || !car.vehicle.vel[1].is_finite() {
+                        car.vehicle.vel = [0.0, 0.0];
+                    }
+                    let spd = (car.vehicle.vel[0].powi(2) + car.vehicle.vel[1].powi(2)).sqrt();
+                    if spd > MAX_SPEED_MPS {
+                        let s = MAX_SPEED_MPS / spd;
+                        car.vehicle.vel[0] *= s;
+                        car.vehicle.vel[1] *= s;
+                        car.vehicle.speed_mps = MAX_SPEED_MPS;
+                    } else {
+                        car.vehicle.speed_mps = spd;
+                    }
+                    car.vehicle.yaw_rate *= 0.5;
+
+                    if impact_speed > 8.0 {
+                        car.vehicle.damage_flags |= DAMAGE_FRONT_WING;
+                    }
+                    if impact_speed > 18.0 {
+                        car.vehicle.damage_flags |= DAMAGE_SUSPENSION;
+                    }
+                }
+
+                proj = self.track.project_point_with_wetness(
+                    car.vehicle.pos[0],
+                    car.vehicle.pos[1],
+                    Some(proj.s),
+                    wetness,
+                );
+                last_sample = self.track.sample_at_s(proj.s);
+            }
+
+            if proj.lateral_offset < -(last_sample.width_left + ALL_FOUR_WHEELS_MARGIN_M)
+                || proj.lateral_offset > last_sample.width_right + ALL_FOUR_WHEELS_MARGIN_M
+            {
+                any_substep_all_four_off[i] = true;
+            }
+            car.projection = proj;
+        }
+    }
+
+    fn update_laps_and_track_limits(
+        &mut self,
+        prev_s: &[f32; NUM_CARS],
+        any_substep_all_four_off: &[bool; NUM_CARS],
+    ) {
+        let len = self.track.total_length;
+        let half_len = 0.5 * len;
+
+        for (i, car) in self.cars.iter_mut().enumerate() {
+            let ds_raw = car.projection.s - prev_s[i];
+            let ds = if ds_raw < -half_len {
+                ds_raw + len
+            } else if ds_raw > half_len {
+                ds_raw - len
+            } else {
+                ds_raw
+            };
+            car.total_distance_m += ds;
+
+            let new_sector = self.track.sector_at_s(car.projection.s);
+            let wrapped_forward =
+                prev_s[i] > len * 0.75 && car.projection.s < len * 0.25 && ds > 0.0;
+            let wrapped_backward =
+                prev_s[i] < len * 0.25 && car.projection.s > len * 0.75 && ds < 0.0;
+
+            // Strict sequential state machine: 0b000 -> (S/F fwd) 0b001 -> (S1->S2) 0b011 -> (S2->S3) 0b111 -> (S/F fwd) lap+1.
+            if wrapped_forward {
+                if car.sectors_visited_mask == 0b111 {
+                    car.lap += 1;
+                }
+                car.sectors_visited_mask = 0b001;
+            } else if wrapped_backward {
+                car.sectors_visited_mask = 0b000;
+            } else if ds > 0.0 {
+                if car.sector == 1 && new_sector == 2 && car.sectors_visited_mask == 0b001 {
+                    car.sectors_visited_mask = 0b011;
+                } else if car.sector == 2 && new_sector == 3 && car.sectors_visited_mask == 0b011 {
+                    car.sectors_visited_mask = 0b111;
+                }
+            }
+            car.sector = new_sector;
+
+            let all_four_off = any_substep_all_four_off[i];
+            if all_four_off && !car.was_all_four_off {
+                car.track_limits_warnings = car.track_limits_warnings.saturating_add(1);
+                if car.track_limits_warnings >= 4 {
+                    car.penalty_sec += 5.0;
+                }
+            }
+            car.was_all_four_off = all_four_off;
+        }
+    }
+
+    fn update_standings(&mut self) {
+        let mut order: [usize; NUM_CARS] = std::array::from_fn(|i| i);
+        order.sort_by(|&a, &b| {
+            self.cars[b]
+                .total_distance_m
+                .total_cmp(&self.cars[a].total_distance_m)
+                .then_with(|| a.cmp(&b))
+        });
+
+        let leader_idx = order[0];
+        let leader_dist = self.cars[leader_idx].total_distance_m;
+        let ref_speed = self.cars[leader_idx].vehicle.speed_mps.max(35.0);
+
+        for (rank, &car_idx) in order.iter().enumerate() {
+            self.cars[car_idx].position = (rank + 1) as u8;
+            if rank == 0 {
+                self.cars[car_idx].gap_to_leader_sec = 0.0;
+                self.cars[car_idx].interval_ahead_sec = 0.0;
+            } else {
+                let ahead_idx = order[rank - 1];
+                let d_leader = (leader_dist - self.cars[car_idx].total_distance_m).max(0.0);
+                let d_ahead = (self.cars[ahead_idx].total_distance_m
+                    - self.cars[car_idx].total_distance_m)
+                    .max(0.0);
+                let speed_ahead = self.cars[ahead_idx].vehicle.speed_mps.max(35.0);
+                self.cars[car_idx].gap_to_leader_sec = d_leader / ref_speed;
+                self.cars[car_idx].interval_ahead_sec = d_ahead / speed_ahead;
+            }
+        }
+    }
+
+    fn update_drs(&mut self, prev_s: &[f32; NUM_CARS]) {
+        let leader_lap = self
+            .cars
+            .iter()
+            .find(|c| c.position == 1)
+            .map(|c| c.lap)
+            .unwrap_or(1);
+
+        let globally_enabled = leader_lap >= 3
+            && !self.race_control.wet_race_declared
+            && self.weather.track_wetness < 0.25
+            && self.race_control.flags.global == TrackFlag::Green;
+        self.race_control.drs_globally_enabled = globally_enabled;
+
+        let len = self.track.total_length;
+        let half_len = 0.5 * len;
+        for (z_idx, zone) in self.track.drs_zones.iter().enumerate() {
+            let det = zone.detection_s_m;
+            for i in 0..NUM_CARS {
+                let ps = prev_s[i];
+                let cs = self.cars[i].projection.s;
+                let ds_raw = cs - ps;
+                let ds = if ds_raw < -half_len {
+                    ds_raw + len
+                } else if ds_raw > half_len {
+                    ds_raw - len
+                } else {
+                    ds_raw
+                };
+                if ds <= 0.0 {
+                    continue;
+                }
+                let crossed_forward = if ps <= cs {
+                    ps < det && cs >= det
+                } else {
+                    det > ps || det <= cs
+                };
+                if crossed_forward {
+                    let lap = self.cars[i].lap;
+                    let qualified = globally_enabled
+                        && self.cars[i].position > 1
+                        && self.has_car_within_detection_window(z_idx, i, lap);
+                    if qualified {
+                        self.cars[i].drs_qualified_zone = Some(z_idx);
+                    } else if self.cars[i].drs_qualified_zone == Some(z_idx) {
+                        self.cars[i].drs_qualified_zone = None;
+                    }
+                    self.drs_detection_times[z_idx][i] = Some((lap, self.race_time_sec));
+                }
+            }
+        }
+
+        for i in 0..NUM_CARS {
+            let active_zone = self.track.active_drs_zone(self.cars[i].projection.s);
+            let avail = globally_enabled
+                && active_zone.is_some()
+                && active_zone == self.cars[i].drs_qualified_zone;
+            self.cars[i].vehicle.drs_available = avail;
+            if !avail {
+                self.cars[i].vehicle.drs_active = false;
+                if let Some(qz) = self.cars[i].drs_qualified_zone {
+                    if self.cars[i].projection.s > self.track.drs_zones[qz].activation_end_s_m
+                        && self.cars[i].projection.s < self.track.drs_zones[qz].detection_s_m
+                    {
+                        self.cars[i].drs_qualified_zone = None;
+                    }
+                }
+            }
+        }
+    }
+
+    fn has_car_within_detection_window(&self, z_idx: usize, car_idx: usize, lap: u16) -> bool {
+        let now = self.race_time_sec;
+        for (other_idx, slot) in self.drs_detection_times[z_idx].iter().enumerate() {
+            if other_idx == car_idx {
+                continue;
+            }
+            if let Some((other_lap, other_t)) = *slot {
+                if other_lap == lap
+                    && (now - other_t) >= 0.0
+                    && (now - other_t) < DRS_DETECTION_WINDOW_SEC
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn build_telemetry_frame(&self) -> TelemetryFrame {
+        let cars: [CarTelemetry; NUM_CARS] = std::array::from_fn(|i| {
+            let c = &self.cars[i];
+            let sample = self.track.sample_at_s(c.projection.s);
+            CarTelemetry {
+                car_id: c.car_id,
+                team_id: c.team_id,
+                position: c.position,
+                lap: c.lap,
+                sector: c.sector,
+                s_distance: c.projection.s,
+                lateral_offset: c.projection.lateral_offset,
+                speed_mps: c.vehicle.speed_mps,
+                throttle: c.vehicle.last_action.throttle,
+                brake: c.vehicle.last_action.brake,
+                steer: c.vehicle.last_action.steer,
+                gear: c.vehicle.gear,
+                rpm: c.vehicle.rpm,
+                drs_available: c.vehicle.drs_available,
+                drs_active: c.vehicle.drs_active,
+                tyre_compound: c.vehicle.tyres.compound,
+                tyre_wear: c.vehicle.tyres.remaining_life(),
+                tyre_temp_c: c.vehicle.tyres.temp_c,
+                fuel_kg: c.vehicle.fuel_kg,
+                surface_zone: c.projection.surface_zone,
+                slip_angle_rad: c.vehicle.slip_angle_rad,
+                track_limits_warnings: c.track_limits_warnings,
+                penalty_sec: c.penalty_sec,
+                gap_to_leader_sec: c.gap_to_leader_sec,
+                interval_ahead_sec: c.interval_ahead_sec,
+                in_pit: c.in_pit,
+                pit_stops: c.pit_stops,
+                damage_flags: c.vehicle.damage_flags,
+                dnf: c.dnf,
+                world_pos_xyz: [c.vehicle.pos[0], sample.elevation, -c.vehicle.pos[1]],
+                world_yaw_rad: wrap_pi(c.vehicle.yaw),
+            }
+        });
+
+        TelemetryFrame {
+            tick: self.tick,
+            race_time_sec: self.race_time_sec,
+            session_phase: self.session_phase,
+            total_laps: self.total_laps,
+            weather: self.weather.to_telemetry(),
+            race_control: self.race_control.clone(),
+            cars,
+        }
+    }
+}
