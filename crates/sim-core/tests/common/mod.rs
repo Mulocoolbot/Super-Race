@@ -16,6 +16,7 @@ pub fn load_monza_track() -> Track {
 }
 
 /// Pure-pursuit spline-following controller used ONLY inside integration tests for soak testing.
+#[allow(dead_code)]
 pub struct SimpleTestController {
     lane_offsets: [f32; NUM_CARS],
 }
@@ -26,6 +27,7 @@ impl Default for SimpleTestController {
     }
 }
 
+#[allow(dead_code)]
 impl SimpleTestController {
     pub fn new() -> Self {
         let lane_offsets = std::array::from_fn(|i| if i % 2 == 0 { -1.0 } else { 1.0 });

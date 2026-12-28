@@ -2,7 +2,20 @@
 
 ## 1. Identitas & Visi Produk
 
-Super Race adalah simulator balap Formula 1 3D otonom berbasis multi-agent machine learning yang dikemas sebagai aplikasi desktop macOS native (`.app` via `cargo-bundle`, `.dmg` via `hdiutil` atau `create-dmg`). Seluruh keputusan balap—pengemudian 20 mobil, strategi pit, pemilihan sudut kamera siaran, hingga narasi komentator ganda—dijalankan oleh model ML terpisah di atas mesin simulasi Rust deterministik.
+Super Race adalah simulator balap Formula 1 3D otonom berbasis multi-agent machine learning yang dikemas sebagai aplikasi desktop macOS native (`.app` via `cargo-bundle`, `.dmg` via `hdiutil` atau `create-dmg`). Seluruh keputusan balap—pengemudian 20 mobil, strategi pit, pemilihan sudut kamera siaran, hingga narasi komentator ganda—dijalankan oleh model ML terpisah di atas mesin simulasi Rust deterministik. Pemain berperan sebagai **Tactical F1 Race Director** tanpa menyetir manual saat balapan berlangsung.
+
+### 1.1 Dua Mode Gameplay (Tactical F1 Race Director)
+
+- **Quick Race (1 Balapan):** Memilih `Difficulty` (`Easy`, `Medium`, `Hard`), memilih 1 dari 20 pembalap bawaan (`assets/roster.json`), memilih sirkuit dan jumlah lap (`5`, `7`, `10`, `15`, atau `Full`), memilih cuaca awal (`Rain`, `Normal`, `Hot`, `Cold`) serta toggle `Dynamic Weather (On/Off)`, lalu menyusun strategi pra-balapan (`PreRaceStrategy`: kompon ban start + gaya balapan `Manual` atau `Auto`) sebelum balapan berjalan.
+- **Career Mode (Full 1 Grand Prix Season):** Memilih `Difficulty` dan jumlah lap (`5`, `7`, `10`, `15`, atau `Full`) untuk satu musim penuh, memilih 1 dari 20 pembalap lalu mengakses **Edit Karakter** (`PlayerCharacterOverride`: mengubah Arketipe RL, Nama, Negara 3 huruf, Nomor Mobil `1..=99` selain `#17`, dan Kode 3 Huruf), cuaca otomatis mengikuti kalender F1 asli & `ClimateProfile` map dengan `Dynamic Weather` aktif, serta menerapkan format akhir pekan F1 resmi penuh (Practice, Q1/Q2/Q3, Race, Drivers' & Constructors' Championship) dan menu strategi pra-balapan di tiap seri.
+
+### 1.2 Empat Mode Kamera (Kontrak Sprint 3 Bevy)
+
+Saat balapan berjalan, pemain dapat berpindah sudut pandang secara langsung:
+1. `Broadcast / Cinematic`: kamera siaran otomatis oleh AI TV Director.
+2. `3rd Person Wide POV`: kamera eksternal jarak jauh mengikuti mobil karakter pemain.
+3. `3rd Person Mid POV`: kamera eksternal jarak menengah mengikuti mobil karakter pemain.
+4. `1st Person POV`: kamera kokpit/helm mengikuti mobil karakter pemain.
 
 Arah visual mengadopsi estetika PBR gaya Trackmania: permukaan aspal bersih dengan variasi kekasaran mikro yang tajam, kerb berkontras tinggi, pencahayaan matahari terarah yang tegas, bayangan kontak kuat, serta keterbacaan siluet mobil pada kecepatan tinggi di atas 300 km/jam. Aplikasi menargetkan performa stabil 60 FPS pada perangkat keras Apple Silicon dengan beban inferensi ML seluruh grid di bawah 1 ms per frame.
 
@@ -10,20 +23,20 @@ Arah visual mengadopsi estetika PBR gaya Trackmania: permukaan aspal bersih deng
 
 ### 2.1 Struktur Grid & Klasemen
 
-Kompetisi diikuti 20 mobil yang terbagi menjadi 10 tim resmi konstruktor F1, masing-masing menurunkan 2 pembalap. Pembedaan visual antar rekan setim menggunakan nomor mobil (`car_number`, unik untuk seluruh 20 mobil) dan warna kamera T-Cam: **Hitam** untuk Car #1 (`TCamColor::Primary`) dan **Kuning Stabilo** untuk Car #2 (`TCamColor::Secondary`). Seluruh pembalap bersaing pada *Drivers' Championship* (20 pembalap), sementara *Constructors' Championship* (10 tim) dihitung dari akumulasi poin kedua mobil dalam tiap tim.
+Kompetisi diikuti 20 mobil yang terbagi menjadi 10 tim resmi konstruktor F1 dari *single source of truth* `assets/roster.json`, masing-masing menurunkan 2 pembalap. Pembedaan visual antar rekan setim menggunakan nomor mobil unik (`1..=99`, nomor `#17` dipensiunkan) dan warna kamera T-Cam: **Hitam (`#111111`)** untuk Car #1 (`TCamColor::Primary`) dan **Kuning Stabilo (`#E8FF00`)** untuk Car #2 (`TCamColor::Secondary`). Resolusi bentrok nomor saat pemain mengubah karakter di Career Mode dilakukan secara deterministik dengan memprioritaskan nomor pemain lalu mengalihkan NPC yang bentrok ke nomor bebas terkecil pada pool `2..=99` (mengecualikan `#17`). Seluruh pembalap bersaing pada *Drivers' Championship* (20 pembalap), sementara *Constructors' Championship* (10 tim) dihitung dari akumulasi poin kedua mobil dalam tiap tim.
 
-| Team ID | Kode Tim | Nama Tim | Driver IDs (`car_id`) | Nomor Mobil (`#1 / #2`) | Warna T-Cam (`#1 / #2`) | Warna Livery Dasar Tim |
+| Team ID | Kode | Nama Tim | Negara | Primary / Secondary / Accent | Pembalap Car #1 (`car_id`, `#`, Kode, Arketipe) | Pembalap Car #2 (`car_id`, `#`, Kode, Arketipe) |
 | --- | --- | --- | --- | --- | --- | --- |
-| `0` | `VLR` | Velore Racing | `0, 1` | `1 / 11` | Hitam / Kuning Stabilo | Merah Crimson & Karbon Matte |
-| `1` | `AUR` | Aurelia Motorsport | `2, 3` | `44 / 63` | Hitam / Kuning Stabilo | Perak Satin & Teal Teknis |
-| `2` | `KRN` | Kronos Grand Prix | `4, 5` | `16 / 55` | Hitam / Kuning Stabilo | Biru Cobalt & Oranye Signal |
-| `3` | `HLX` | Helix Engineering | `6, 7` | `4 / 81` | Hitam / Kuning Stabilo | Hijau Racing Gelap & Emas Redup |
-| `4` | `NRS` | Norsen Works | `8, 9` | `14 / 18` | Hitam / Kuning Stabilo | Putih Titanium & Grafit |
-| `5` | `VLT` | Valiant Scuderia | `10, 11` | `10 / 31` | Hitam / Kuning Stabilo | Biru Navy & Merah Muda Metalik |
-| `6` | `STR` | Stratos Racing | `12, 13` | `23 / 2` | Hitam / Kuning Stabilo | Biru Elektrik & Perak |
-| `7` | `MRD` | Meridian GP | `14, 15` | `22 / 3` | Hitam / Kuning Stabilo | Abu-abu Slate & Kuning Emas |
-| `8` | `SLS` | Solstice Motorsport | `16, 17` | `77 / 24` | Hitam / Kuning Stabilo | Hijau Emerald & Hitam Karbon |
-| `9` | `APX` | Apexion Racing | `18, 19` | `27 / 20` | Hitam / Kuning Stabilo | Hitam Obsidian & Putih |
+| `0` | `VAL` | Scuderia Valenti | `ITA` | `#D91E2A` / `#141416` / `#D4AF37` | `0`, `#12` `MOR` (`ApexQualifier`) | `1`, `#48` `BEL` (`SmoothAllRounder`) |
+| `1` | `NOR` | Nordstern Racing | `GER` | `#BFC5CC` / `#121518` / `#00D2BE` | `2`, `#7` `WEB` (`TyreWhisperer`) | `3`, `#64` `VAN` (`ApexQualifier`) |
+| `2` | `APX` | Apex Dynamics GP | `AUT` | `#0B1B3D` / `#1A2233` / `#F5C400` | `4`, `#1` `VDJ` (`RainMaster`) | `5`, `#25` `SAL` (`IronDefender`) |
+| `3` | `WST` | Westbrook Motorsport | `GBR` | `#FF6B00` / `#1E1F22` / `#F4F6F8` | `6`, `#5` `BRK` (`LateBraker`) | `7`, `#79` `MER` (`SmoothAllRounder`) |
+| `4` | `KUR` | Kurogane Works F1 | `JPN` | `#F5F5F0` / `#2B2E34` / `#E1251B` | `8`, `#21` `TAK` (`LateBraker`) | `9`, `#86` `PRA` (`RainMaster`) |
+| `5` | `VEL` | Veloce-Aurelia Racing | `FRA` | `#0057E7` / `#1B2028` / `#FF3B8D` | `10`, `#9` `LAU` (`IronDefender`) | `11`, `#37` `MAR` (`LateBraker`) |
+| `6` | `HLV` | Helvetia Motorsport | `SUI` | `#39FF14` / `#101214` / `#E2E6EA` | `12`, `#28` `KEL` (`TyreWhisperer`) | `13`, `#42` `MEN` (`ApexQualifier`) |
+| `7` | `CAL` | Caledonia Grand Prix | `GBR` | `#00594C` / `#181C1B` / `#C8A96B` | `14`, `#15` `NAV` (`IronDefender`) | `15`, `#52` `TRE` (`SmoothAllRounder`) |
+| `8` | `PAC` | Pacifico Corsa | `USA` | `#2B6CB0` / `#1C2536` / `#FF5A36` | `16`, `#19` `CAR` (`LateBraker`) | `17`, `#33` `CHA` (`TyreWhisperer`) |
+| `9` | `BOR` | Boreal Motorsport | `FIN` | `#00A8E8` / `#162044` / `#F0F4F8` | `18`, `#71` `KOR` (`RainMaster`) | `19`, `#94` `LIN` (`IronDefender`) |
 
 ### 2.2 Sistem Poin Top 10 Resmi
 
@@ -77,7 +90,7 @@ Apabila balapan dihentikan permanen sebelum jarak penuh tercapai, poin diberikan
 
 ### 3.1 Status Cuaca Real-Time
 
-Simulasi memodelkan evolusi cuaca kontinu dengan field kontrak `weather_condition` (empat status diskret) serta parameter `track_wetness` (`0.0..=1.0`), `rain_intensity` (`0.0..=1.0`), `drying_line_factor` (`0.0..=1.0`), dan prakiraan radar `forecast_wetness` (1–5 lap ke depan):
+Simulasi memodelkan evolusi cuaca kontinu berbasis `ClimateProfile` kalender F1 sirkuit dengan field kontrak `weather_state` / `weather_condition` (empat status diskret), `ambient_temp_c`, `track_temp_c`, `track_wetness` (`0.0..=1.0`), `rain_intensity` (`0.0..=1.0`), `drying_line_factor` (`0.0..=1.0`), prakiraan radar probabilistik `WeatherRadar` 5 lap ke depan (`lap_offset: 1..=5`, `predicted_condition`, `rain_probability`, `confidence`), serta `forecast_wetness`:
 
 - `Clear`: langit cerah, radiasi matahari penuh, suhu aspal naik cepat, laju pengeringan tinggi.
 - `Overcast`: berawan, suhu aspal moderat, degradasi termal menurun tipis.
@@ -102,8 +115,8 @@ Tabel di bawah mendefinisikan parameter relatif yang dikonsumsi `sim-core`:
 
 1. **20 Pembalap F1 (Deep RL PPO/SAC — Policy Sharing)**
    - Pelatihan dilakukan di Python via `py-bridge` dengan Gymnasium wrapper di atas `sim-core` yang identik secara fisika.
-   - Seluruh observasi diekstrak ke dalam struct terpisah `CarObservation` yang bersifat **relatif penuh terhadap kendaraan sendiri** (`lookahead_curvature`, `lateral_offset`, `heading_error_rad`, kecepatan lokal, `slip_angle_rad`, raycast 11 arah ke batas lintasan dan 19 mobil lawan, kondisi ban, DRS, `local_flag`, dan `track_wetness`). Koordinat absolut dunia `(x, y)` maupun `world_pos_xyz` dan `world_yaw_rad` dari `TelemetryFrame` dilarang masuk ke `CarObservation` agar kebijakan bersifat generalizable lintas sirkuit.
-   - **Strategi Policy Sharing (Sprint 2):** Untuk melatih 20 pembalap secara efisien tanpa melatih 20 jaringan saraf terpisah dari nol, pelatihan PPO/SAC menerapkan *policy sharing* berbasis **4–6 arketipe kepribadian** (*late-braker*, *tyre whisperer*, *wet specialist*, *defensive*, *aggressive overtaker*, *consistent metronome*) atau vektor parameter gaya balap sebagai input tambahan (*conditioning vector*), dipadukan dengan domain randomization cuaca dan variasi bobot reward.
+   - Seluruh observasi diekstrak ke dalam struct terpisah `CarObservation` (`OBS_DIM = 31`) yang bersifat **relatif penuh terhadap kendaraan sendiri** (11 raycast, `lookahead_curvature`, `lateral_offset`, `heading_error_rad`, kecepatan lokal, `slip_angle_rad`, kondisi ban, `track_wetness`, DRS, `track_temp_norm`, `ambient_temp_norm`, dan `effective_style_vec` 5D). Koordinat absolut dunia `(x, y)` maupun `world_pos_xyz` dan `world_yaw_rad` dari `TelemetryFrame` dilarang masuk ke `CarObservation` agar kebijakan bersifat generalizable lintas sirkuit.
+   - **Strategi Policy Sharing (Sprint 2):** Untuk melatih 20 pembalap secara efisien tanpa melatih 20 jaringan saraf terpisah dari nol, pelatihan PPO/SAC menerapkan *policy sharing* berbasis **6 arketipe kepribadian** (`ApexQualifier`, `LateBraker`, `TyreWhisperer`, `RainMaster`, `IronDefender`, `SmoothAllRounder`) dengan *conditioning vector* 5D `effective_style_vec = [aggression, tyre_care, wet_skill, late_brake, defence]`, dipadukan dengan domain randomization suhu/cuaca penuh dan penyesuaian *Tactical Directive* (`Conservative`/`Balanced`/`Aggressive`, `Attacking`/`Defensive`, atau `Auto`).
    - Pada aplikasi produksi, kebijakan diekspor ke bobot ringan dan dijalankan melalui inferensi forward-pass Rust murni di dalam `sim-core` dengan target latensi total `< 1 ms/frame` untuk seluruh 20 mobil.
 
 2. **Race Engineer AI**

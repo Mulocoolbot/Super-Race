@@ -56,8 +56,14 @@ Tanda `YA` berarti baris boleh bergantung pada kolom. Ketidaktergantungan `sim-c
 | `tick` | `u64` | Penghitung tick 60 Hz (`0..`) | `sim-core`, `py-bridge`, `Bevy`, `TV Director`, `Komentator` |
 | `race_time_sec` | `f64` | Detik sejak lampu start padam (`>= 0.0`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
 | `session_phase` | `SessionPhase` | Enum (`Practice`, `Q1`, `Q2`, `Q3`, `Race`, `Podium`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `difficulty` | `Difficulty` | Enum (`Easy`, `Medium`, `Hard`) | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
+| `lap_preset` | `LapPreset` | Enum (`Laps5`, `Laps7`, `Laps10`, `Laps15`, `Full`) | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
 | `total_laps` | `u16` | Jumlah lap terjadwal balapan | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
-| `weather` | `WeatherTelemetry` | Struct cuaca real-time & radar | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` (hanya wetness/rain), `Race Engineer`, `TV Director`, `Komentator` |
+| `ambient_temp_c` | `f32` | Suhu udara ambien real-time (`0.0..=50.0 °C`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `Komentator` |
+| `track_temp_c` | `f32` | Suhu aspal real-time (`5.0..=65.0 °C`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `Komentator` |
+| `weather_state` | `WeatherCondition` | Enum (`Clear`, `Overcast`, `LightRain`, `HeavyRain`) | `sim-core`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
+| `weather_radar` | `WeatherRadar` | Prakiraan probabilistik 5 lap ke depan (`[RadarForecastStep; 5]`) | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
+| `weather` | `WeatherTelemetry` | Struct cuaca real-time & radar | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` (hanya wetness/rain/temp), `Race Engineer`, `TV Director`, `Komentator` |
 | `race_control` | `RaceControlTelemetry` | Struct status bendera & SC/VSC | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` (status aktif), `Race Engineer`, `TV Director`, `Komentator` |
 | `cars` | `[CarTelemetry; 20]` | Array tetap 20 mobil terindeks `car_id` (`0..20`) | Seluruh modul sesuai pembatasan field di bagian 3.4 |
 | `pit_boxes` | `[PitBox; 10]` | Array tetap 10 kotak pit terindeks `team_id` (`0..10`) | `sim-core`, `py-bridge`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
@@ -80,7 +86,7 @@ Tanda `YA` berarti baris boleh bergantung pada kolom. Ketidaktergantungan `sim-c
 | `rain_intensity` | `f32` | Intensitas curah hujan (`0.0..=1.0`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` (via `CarObservation`), `Race Engineer`, `Komentator` |
 | `drying_line_factor` | `f32` | Progres pembentukan jalur kering di racing line (`0.0..=1.0`) | `sim-core`, `Bevy`, `Race Engineer`, `TV Director`, `Komentator` |
 | `track_temp_c` | `f32` | Derajat Celsius (`5.0..=65.0`) | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
-| `air_temp_c` | `f32` | Derajat Celsius (`0.0..=50.0`) | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
+| `ambient_temp_c` | `f32` | Derajat Celsius (`0.0..=50.0`) | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
 | `forecast_wetness` | `[f32; 5]` | Probabilitas/estimasi `track_wetness` untuk 1–5 lap ke depan (`0.0..=1.0`) | `Race Engineer`, `Komentator` |
 
 ### 3.3 `RaceControlTelemetry`
@@ -120,7 +126,9 @@ Tanda `YA` berarti baris boleh bergantung pada kolom. Ketidaktergantungan `sim-c
 | `drs_active` | `bool` | Flap DRS sedang terbuka secara aktif | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `TV Director`, `Komentator` |
 | `tyre_compound` | `TyreCompound` | Enum (`Soft`, `Medium`, `Hard`, `Intermediate`, `FullWet`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Race Engineer`, `Komentator` |
 | `tyre_wear` | `f32` | Sisa umur ban (`1.0` baru hingga `0.0` habis) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Race Engineer`, `Komentator` |
-| `tyre_temp_c` | `f32` | Suhu rata-rata permukaan ban (`°C`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Race Engineer`, `Komentator` |
+| `tyre_temp_c` | `f32` | Suhu rata-rata permukaan ban (`5.0..=165.0 °C`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `Race Engineer`, `Komentator` |
+| `tactical_directive` | `TacticalDirective` | Enum (`Manual { tempo, focus }`, `Auto`) | `sim-core`, `Bevy`, `Race Engineer`, `Komentator` |
+| `effective_style_vec` | `[f32; 5]` | `[aggression, tyre_care, wet_skill, late_brake, defence]` (`0.0..=1.0`) | `sim-core`, `py-bridge`, `RL Driver`, `Bevy`, `Race Engineer` |
 | `fuel_kg` | `f32` | Sisa bahan bakar (`kg`, `0.0..=110.0`) | `sim-core`, `py-bridge`, `RL Driver`, `Race Engineer`, `Bevy` |
 | `surface_zone` | `SurfaceZone` | Enum (`CleanAsphalt`, `RubberedLine`, `WetLine`, `Kerb`, `Grass`, `GravelTrap`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver`, `TV Director`, `Komentator` |
 | `slip_angle_rad` | `f32` | Sudut slip lateral ban/kendaraan (`rad`) | `sim-core`, `py-bridge`, `Bevy`, `RL Driver` |
@@ -137,31 +145,27 @@ Tanda `YA` berarti baris boleh bergantung pada kolom. Ketidaktergantungan `sim-c
 | `world_pos_xyz` | `[f32; 3]` | Koordinat dunia `(x, y, z)` meter (`Bevy` Y-up) | **HANYA** `Bevy`, `TV Director`, dan visualisasi. **DILARANG** masuk observasi `RL Driver`. |
 | `world_yaw_rad` | `f32` | Orientasi yaw absolut dunia (`rad`, `-PI..=PI`) | **HANYA** `Bevy`, `TV Director`, dan visualisasi. **DILARANG** masuk observasi `RL Driver`. |
 
-### 3.5 Skema `CarObservation` (Pemisahan Tegas Observasi RL Driver)
+### 3.5 Skema `CarObservation` (`OBS_DIM = 31`, Relatif Penuh Tanpa Koordinat Dunia)
 
-`CarObservation` adalah struct **terpisah secara tipe dan memori** dari `TelemetryFrame`. Ekstraktor di `crates/sim-core` hanya membaca state relatif ego-kendaraan dan **tidak memiliki field maupun akses ke** `world_pos_xyz`, `world_yaw_rad`, atau koordinat absolut `(x, y)`. Uji unit otomatis di `sim-core` wajib memverifikasi bahwa translasi atau rotasi global lintasan menghasilkan vektor `CarObservation` yang identik.
+`CarObservation` adalah struct **terpisah secara tipe dan memori** dari `TelemetryFrame` dengan array tetap `values: [f32; 31]`. Ekstraktor di `crates/sim-core` hanya membaca state relatif ego-kendaraan dan **tidak memiliki field maupun akses ke** `world_pos_xyz`, `world_yaw_rad`, atau koordinat absolut `(x, y)`. Uji unit otomatis di `sim-core` wajib memverifikasi bahwa translasi atau rotasi global lintasan menghasilkan vektor `CarObservation` yang identik.
 
-| Nama Field (`CarObservation`) | Tipe Rust | Satuan / Rentang | Keterangan |
+| Indeks | Fitur (`CarObservation`) | Rentang | Keterangan |
 | --- | --- | --- | --- |
-| `lateral_offset` | `f32` | Meter dari centerline | Negatif kiri, positif kanan. |
-| `heading_error_rad` | `f32` | Radian (`-PI..=PI`) | Selisih arah mobil terhadap tangen centerline lokal. |
-| `speed_mps` | `f32` | `m/s` (`>= 0.0`) | Kecepatan longitudinal kendaraan. |
-| `slip_angle_rad` | `f32` | Radian | Sudut slip lateral ban/kendaraan. |
-| `lookahead_curvature` | `[f32; 10]` | `1/m` | Kurvatur lintasan pada 10 titik jarak relatif ke depan. |
-| `dist_to_left_edge_m` | `f32` | Meter | Jarak tegak lurus ke garis putih kiri. |
-| `dist_to_right_edge_m` | `f32` | Meter | Jarak tegak lurus ke garis putih kanan. |
-| `tyre_compound` | `TyreCompound` | Enum (`Soft..=FullWet`) | Di-encode one-hot saat inferensi MLP/PPO/SAC. |
-| `tyre_wear` | `f32` | `0.0..=1.0` | Sisa umur ban. |
-| `tyre_temp_c` | `f32` | `°C` | Suhu permukaan ban. |
-| `fuel_kg` | `f32` | `0.0..=110.0` | Sisa bahan bakar. |
-| `surface_zone` | `SurfaceZone` | Enum (6 zona) | Zona permukaan di bawah roda dominan. |
-| `drs_available` | `bool` | Boolean | Hak aktivasi DRS di zona saat ini. |
-| `drs_active` | `bool` | Boolean | Status bukaan flap DRS saat ini. |
-| `track_wetness` | `f32` | `0.0..=1.0` | Kebasahan lintasan di posisi lokal mobil. |
-| `rain_intensity` | `f32` | `0.0..=1.0` | Intensitas hujan saat ini. |
-| `local_flag` | `SectorFlag` | Enum (`Clear`, `Yellow`, `DoubleYellow`) | Status bendera sektor tempat mobil berada. |
-| `vsc_delta_target_sec` | `f32` | Detik (`>= 0.0`) | Target delta kecepatan saat VSC aktif. |
-| `nearest_rivals` | `[RelativeRival; 4]` | Array relatif | 4 mobil terdekat dengan `{ delta_s_m: f32, delta_lat_m: f32, delta_speed_mps: f32, active: bool }`. |
+| `0..11` | `raycast_distances` | `[0.0, 1.0]` | 11 sensor raycast jarak relatif ke batas garis putih / mobil lawan (maks `120 m`). |
+| `11..14` | `lookahead_curvature` | `[-1.0, 1.0]` | Kurvatur lintasan pada `30 m`, `80 m`, `150 m` ke depan. |
+| `14` | `speed_norm` | `[0.0, 1.0]` | Kecepatan longitudinal ternormalisasi (`speed_mps / 105.0`). |
+| `15` | `slip_angle_norm` | `[-1.0, 1.0]` | Sudut slip lateral (`slip_angle_rad / 0.5`). |
+| `16` | `lateral_offset_norm` | `[-1.0, 1.0]` | Offset lateral terhadap setengah lebar lintasan lokal. |
+| `17` | `heading_error_norm` | `[-1.0, 1.0]` | Selisih arah mobil terhadap tangen centerline lokal (`/ PI`). |
+| `18` | `tyre_remaining_life` | `[0.0, 1.0]` | Sisa umur ban (`1.0` baru .. `0.0` habis). |
+| `19` | `tyre_temp_delta_norm` | `[-1.0, 1.0]` | Deviasi suhu ban dari titik tengah jendela optimal kompon (`/ 45.0`). |
+| `20` | `effective_grip_norm` | `[0.0, 1.0]` | Grip efektif saat ini (`/ 1.15`). |
+| `21` | `track_wetness` | `[0.0, 1.0]` | Kebasahan lintasan lokal. |
+| `22` | `drs_available` | `{0.0, 1.0}` | Hak aktivasi DRS di zona saat ini. |
+| `23` | `drs_active` | `{0.0, 1.0}` | Status bukaan flap DRS saat ini. |
+| `24` | `track_temp_norm` | `[0.0, 1.0]` | Suhu aspal ternormalisasi (`track_temp_c / 65.0`). |
+| `25` | `ambient_temp_norm` | `[0.0, 1.0]` | Suhu udara ternormalisasi (`ambient_temp_c / 50.0`). |
+| `26..31` | `effective_style_vec` | `[0.0, 1.0]` | 5D conditioning vector `[aggression, tyre_care, wet_skill, late_brake, defence]`. |
 
 ### 3.6 Matriks Validasi Konsumen AI
 

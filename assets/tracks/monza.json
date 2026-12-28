@@ -1,5 +1,18 @@
 {
   "name": "Autodromo Nazionale Monza",
+  "climate_profile": {
+    "calendar_month": 9,
+    "season_round": 16,
+    "climate_zone": "Mediterranean",
+    "session_time": "Afternoon",
+    "full_race_laps": 53,
+    "ambient_temp_range_c": [22.0, 30.0],
+    "solar_heating_delta_c": [12.0, 20.0],
+    "prob_dry_stable": 0.82,
+    "prob_dry_to_wet": 0.08,
+    "prob_wet_to_dry": 0.05,
+    "prob_changeable": 0.05
+  },
   "control_points": [
     {
       "x": 0.0,

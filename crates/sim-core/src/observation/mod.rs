@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::physics::{wrap_pi, VehicleState};
 use crate::track::{Track, TrackProjection};
 
-pub const OBS_DIM: usize = 24;
+pub const OBS_DIM: usize = 31;
 pub const RAYCAST_COUNT: usize = 11;
 pub const RAYCAST_ANGLES_DEG: [f32; RAYCAST_COUNT] = [
     -90.0, -60.0, -35.0, -20.0, -10.0, 0.0, 10.0, 20.0, 35.0, 60.0, 90.0,
@@ -11,16 +11,22 @@ pub const RAYCAST_ANGLES_DEG: [f32; RAYCAST_COUNT] = [
 pub const RAYCAST_MAX_DIST_M: f32 = 120.0;
 pub const LOOKAHEAD_DISTANCES_M: [f32; 3] = [30.0, 80.0, 150.0];
 
+pub const OBS_IDX_TRACK_TEMP_NORM: usize = 24;
+pub const OBS_IDX_AMBIENT_TEMP_NORM: usize = 25;
+pub const OBS_IDX_STYLE_VEC_START: usize = 26;
+
 const CURVATURE_NORM: f32 = 0.05;
 const SPEED_NORM_MPS: f32 = 105.0;
 const SLIP_NORM_RAD: f32 = 0.5;
 const TEMP_NORM_DELTA_C: f32 = 45.0;
 const GRIP_NORM: f32 = 1.15;
+const TRACK_TEMP_NORM_MAX_C: f32 = 65.0;
+const AMBIENT_TEMP_NORM_MAX_C: f32 = 50.0;
 const RIVAL_COLLISION_RADIUS_M: f32 = 1.8;
 const RAY_COARSE_STEP_M: f32 = 6.0;
 
 /// Relative-only observation vector for one RL driver agent.
-/// Feature layout (24 elements, zero world coordinates or absolute track `s`):
+/// Feature layout (31 elements, zero world coordinates or absolute track `s`):
 /// - `0..11`: normalized raycast distances `[0, 1]` to nearest track edge or rival car
 /// - `11..14`: normalized lookahead curvatures `[-1, 1]` at `30 m`, `80 m`, `150 m`
 /// - `14`: normalized speed `[0, 1]`
@@ -33,12 +39,33 @@ const RAY_COARSE_STEP_M: f32 = 6.0;
 /// - `21`: track wetness `[0, 1]`
 /// - `22`: drs available (`0.0` or `1.0`)
 /// - `23`: drs active (`0.0` or `1.0`)
+/// - `24`: `track_temp_norm` `[0, 1]` (`0.0..=65.0 C`)
+/// - `25`: `ambient_temp_norm` `[0, 1]` (`0.0..=50.0 C`)
+/// - `26..31`: `effective_style_vec` `[0, 1]` (`[aggression, tyre_care, wet_skill, late_brake, defence]`)
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CarObservation {
     pub values: [f32; OBS_DIM],
 }
 
 impl CarObservation {
+    pub fn track_temp_norm(&self) -> f32 {
+        self.values[OBS_IDX_TRACK_TEMP_NORM]
+    }
+
+    pub fn ambient_temp_norm(&self) -> f32 {
+        self.values[OBS_IDX_AMBIENT_TEMP_NORM]
+    }
+
+    pub fn effective_style_vec(&self) -> [f32; 5] {
+        [
+            self.values[OBS_IDX_STYLE_VEC_START],
+            self.values[OBS_IDX_STYLE_VEC_START + 1],
+            self.values[OBS_IDX_STYLE_VEC_START + 2],
+            self.values[OBS_IDX_STYLE_VEC_START + 3],
+            self.values[OBS_IDX_STYLE_VEC_START + 4],
+        ]
+    }
+
     pub fn is_valid(&self) -> bool {
         for (idx, &v) in self.values.iter().enumerate() {
             if !v.is_finite() {
@@ -58,6 +85,7 @@ impl CarObservation {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn extract_observation(
     track: &Track,
     car_idx: usize,
@@ -66,6 +94,9 @@ pub(crate) fn extract_observation(
     rivals_pos: &[[f32; 2]],
     track_wetness: f32,
     drying_line_dryness: f32,
+    ambient_temp_c: f32,
+    track_temp_c: f32,
+    effective_style_vec: [f32; 5],
 ) -> CarObservation {
     let mut values = [0.0_f32; OBS_DIM];
 
@@ -103,6 +134,12 @@ pub(crate) fn extract_observation(
     values[21] = sanitize_unit(track_wetness, 0.0, 1.0);
     values[22] = if car.drs_available { 1.0 } else { 0.0 };
     values[23] = if car.drs_active { 1.0 } else { 0.0 };
+    values[OBS_IDX_TRACK_TEMP_NORM] = sanitize_unit(track_temp_c / TRACK_TEMP_NORM_MAX_C, 0.0, 1.0);
+    values[OBS_IDX_AMBIENT_TEMP_NORM] =
+        sanitize_unit(ambient_temp_c / AMBIENT_TEMP_NORM_MAX_C, 0.0, 1.0);
+    for dim in 0..5 {
+        values[OBS_IDX_STYLE_VEC_START + dim] = sanitize_unit(effective_style_vec[dim], 0.0, 1.0);
+    }
 
     CarObservation { values }
 }
@@ -219,7 +256,7 @@ mod tests {
 
     #[test]
     fn observation_dim_bounds_and_coordinate_invariance() {
-        assert_eq!(OBS_DIM, 24);
+        assert_eq!(OBS_DIM, 31);
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("crates dir")
@@ -255,11 +292,37 @@ mod tests {
         );
         let pb = base_track.project_point(car_b.pos[0], car_b.pos[1], Some(s_test));
         let px = xform_track.project_point(car_x.pos[0], car_x.pos[1], Some(s_test));
+        let style = [0.75, 0.45, 0.55, 0.70, 0.50];
 
-        let obs_b = extract_observation(&base_track, 0, &car_b, &pb, &[car_b.pos], 0.1, 0.9);
-        let obs_x = extract_observation(&xform_track, 0, &car_x, &px, &[car_x.pos], 0.1, 0.9);
+        let obs_b = extract_observation(
+            &base_track,
+            0,
+            &car_b,
+            &pb,
+            &[car_b.pos],
+            0.1,
+            0.9,
+            25.0,
+            39.0,
+            style,
+        );
+        let obs_x = extract_observation(
+            &xform_track,
+            0,
+            &car_x,
+            &px,
+            &[car_x.pos],
+            0.1,
+            0.9,
+            25.0,
+            39.0,
+            style,
+        );
         assert!(obs_b.is_valid());
         assert!(obs_x.is_valid());
+        assert!((obs_b.track_temp_norm() - 39.0 / 65.0).abs() < 1e-5);
+        assert!((obs_b.ambient_temp_norm() - 25.0 / 50.0).abs() < 1e-5);
+        assert_eq!(obs_b.effective_style_vec(), style);
 
         let mut max_diff = 0.0_f32;
         for i in 0..OBS_DIM {

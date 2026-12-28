@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 pub const BASE_WEAR_PER_M: f32 = 5.0e-6;
+pub const MIN_TYRE_TEMP_C: f32 = 5.0;
+pub const MAX_TYRE_TEMP_C: f32 = 165.0;
+pub const MIN_EFFECTIVE_GRIP: f32 = 0.16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TyreCompound {
@@ -18,6 +21,11 @@ pub struct TyreSpec {
     pub cliff_wear_threshold: f32,
     pub optimal_temp_min_c: f32,
     pub optimal_temp_max_c: f32,
+    pub cold_graining_threshold_c: f32,
+    pub overheat_blister_threshold_c: f32,
+    pub heat_up_rate: f32,
+    pub air_cooling_factor: f32,
+    pub water_cooling_factor: f32,
     pub dry_overheat_factor: f32,
     pub optimal_wetness_min: f32,
     pub optimal_wetness_max: f32,
@@ -32,6 +40,11 @@ impl TyreCompound {
                 cliff_wear_threshold: 0.70,
                 optimal_temp_min_c: 90.0,
                 optimal_temp_max_c: 115.0,
+                cold_graining_threshold_c: 65.0,
+                overheat_blister_threshold_c: 120.0,
+                heat_up_rate: 1.18,
+                air_cooling_factor: 0.0165,
+                water_cooling_factor: 0.045,
                 dry_overheat_factor: 1.0,
                 optimal_wetness_min: 0.0,
                 optimal_wetness_max: 0.12,
@@ -42,6 +55,11 @@ impl TyreCompound {
                 cliff_wear_threshold: 0.75,
                 optimal_temp_min_c: 95.0,
                 optimal_temp_max_c: 120.0,
+                cold_graining_threshold_c: 75.0,
+                overheat_blister_threshold_c: 128.0,
+                heat_up_rate: 1.00,
+                air_cooling_factor: 0.0160,
+                water_cooling_factor: 0.048,
                 dry_overheat_factor: 1.0,
                 optimal_wetness_min: 0.0,
                 optimal_wetness_max: 0.15,
@@ -52,6 +70,11 @@ impl TyreCompound {
                 cliff_wear_threshold: 0.80,
                 optimal_temp_min_c: 100.0,
                 optimal_temp_max_c: 130.0,
+                cold_graining_threshold_c: 88.0,
+                overheat_blister_threshold_c: 138.0,
+                heat_up_rate: 0.84,
+                air_cooling_factor: 0.0145,
+                water_cooling_factor: 0.050,
                 dry_overheat_factor: 1.0,
                 optimal_wetness_min: 0.0,
                 optimal_wetness_max: 0.18,
@@ -62,6 +85,11 @@ impl TyreCompound {
                 cliff_wear_threshold: 0.72,
                 optimal_temp_min_c: 65.0,
                 optimal_temp_max_c: 95.0,
+                cold_graining_threshold_c: 45.0,
+                overheat_blister_threshold_c: 102.0,
+                heat_up_rate: 1.12,
+                air_cooling_factor: 0.0155,
+                water_cooling_factor: 0.045,
                 dry_overheat_factor: 1.60,
                 optimal_wetness_min: 0.15,
                 optimal_wetness_max: 0.65,
@@ -72,6 +100,11 @@ impl TyreCompound {
                 cliff_wear_threshold: 0.68,
                 optimal_temp_min_c: 50.0,
                 optimal_temp_max_c: 80.0,
+                cold_graining_threshold_c: 32.0,
+                overheat_blister_threshold_c: 88.0,
+                heat_up_rate: 1.20,
+                air_cooling_factor: 0.0150,
+                water_cooling_factor: 0.042,
                 dry_overheat_factor: 2.20,
                 optimal_wetness_min: 0.50,
                 optimal_wetness_max: 1.00,
@@ -103,10 +136,15 @@ pub struct TyreState {
 
 impl TyreState {
     pub fn new(compound: TyreCompound, initial_temp_c: f32) -> Self {
+        let temp = if initial_temp_c.is_finite() {
+            initial_temp_c.clamp(MIN_TYRE_TEMP_C, MAX_TYRE_TEMP_C)
+        } else {
+            compound.optimal_temp_midpoint_c()
+        };
         Self {
             compound,
             wear: 0.0,
-            temp_c: initial_temp_c.clamp(10.0, 180.0),
+            temp_c: temp,
         }
     }
 
@@ -115,8 +153,27 @@ impl TyreState {
         (1.0 - self.wear).clamp(0.0, 1.0)
     }
 
-    pub fn effective_grip(&self, track_wetness: f32, speed_mps: f32) -> f32 {
+    pub fn thermal_grip_multiplier(&self) -> f32 {
         let spec = self.compound.spec();
+        let temp = if self.temp_c.is_finite() {
+            self.temp_c.clamp(MIN_TYRE_TEMP_C, MAX_TYRE_TEMP_C)
+        } else {
+            self.compound.optimal_temp_midpoint_c()
+        };
+        self.temperature_grip_factor_for(temp, &spec)
+    }
+
+    pub fn thermal_wear_multiplier(&self) -> f32 {
+        let spec = self.compound.spec();
+        let temp = if self.temp_c.is_finite() {
+            self.temp_c.clamp(MIN_TYRE_TEMP_C, MAX_TYRE_TEMP_C)
+        } else {
+            self.compound.optimal_temp_midpoint_c()
+        };
+        self.temperature_wear_factor_for(temp, &spec)
+    }
+
+    pub fn effective_grip(&self, track_wetness: f32, speed_mps: f32) -> f32 {
         let w = if track_wetness.is_finite() {
             track_wetness.clamp(0.0, 1.0)
         } else {
@@ -129,10 +186,10 @@ impl TyreState {
         };
 
         let base_grip = self.compound_wetness_grip(w, speed);
-        let temp_factor = self.temperature_grip_factor(&spec);
-        let wear_factor = self.wear_grip_factor(&spec);
+        let temp_factor = self.thermal_grip_multiplier();
+        let wear_factor = self.wear_grip_factor(&self.compound.spec());
 
-        (base_grip * temp_factor * wear_factor).clamp(0.08, 1.15)
+        (base_grip * temp_factor * wear_factor).clamp(MIN_EFFECTIVE_GRIP, 1.15)
     }
 
     fn compound_wetness_grip(&self, wetness: f32, speed_mps: f32) -> f32 {
@@ -173,13 +230,41 @@ impl TyreState {
         }
     }
 
-    fn temperature_grip_factor(&self, spec: &TyreSpec) -> f32 {
-        if self.temp_c < spec.optimal_temp_min_c {
-            let deficit = (spec.optimal_temp_min_c - self.temp_c).min(70.0);
+    fn temperature_grip_factor_for(&self, temp_c: f32, spec: &TyreSpec) -> f32 {
+        if temp_c < spec.cold_graining_threshold_c {
+            let opt_deficit = (spec.optimal_temp_min_c - spec.cold_graining_threshold_c).max(0.0);
+            let grain_deficit = (spec.cold_graining_threshold_c - temp_c).min(65.0);
+            (1.0 - 0.0045 * opt_deficit - 0.0065 * grain_deficit).max(0.42)
+        } else if temp_c < spec.optimal_temp_min_c {
+            let deficit = (spec.optimal_temp_min_c - temp_c).min(70.0);
             (1.0 - 0.0045 * deficit).max(0.68)
-        } else if self.temp_c > spec.optimal_temp_max_c {
-            let excess = (self.temp_c - spec.optimal_temp_max_c).min(80.0);
+        } else if temp_c > spec.overheat_blister_threshold_c {
+            let opt_excess = (spec.overheat_blister_threshold_c - spec.optimal_temp_max_c).max(0.0);
+            let blister_excess = (temp_c - spec.overheat_blister_threshold_c).min(60.0);
+            (1.0 - 0.0055 * opt_excess - 0.0095 * blister_excess).max(0.32)
+        } else if temp_c > spec.optimal_temp_max_c {
+            let excess = (temp_c - spec.optimal_temp_max_c).min(80.0);
             (1.0 - 0.0055 * excess).max(0.60)
+        } else {
+            1.0
+        }
+    }
+
+    fn temperature_wear_factor_for(&self, temp_c: f32, spec: &TyreSpec) -> f32 {
+        if temp_c < spec.cold_graining_threshold_c {
+            let deficit = (spec.cold_graining_threshold_c - temp_c).min(60.0);
+            (1.0 + 0.015 * deficit).min(2.2)
+        } else if temp_c > spec.overheat_blister_threshold_c {
+            let warm_excess =
+                (spec.overheat_blister_threshold_c - spec.optimal_temp_max_c).max(0.0);
+            let blister_excess = (temp_c - spec.overheat_blister_threshold_c).min(60.0);
+            (1.0 + 0.025 * warm_excess
+                + 0.065 * blister_excess
+                + 0.0008 * blister_excess * blister_excess)
+                .min(5.5)
+        } else if temp_c > spec.optimal_temp_max_c {
+            let excess = (temp_c - spec.optimal_temp_max_c).max(0.0);
+            1.0 + 0.025 * excess
         } else {
             1.0
         }
@@ -224,7 +309,8 @@ impl TyreState {
         let ambient_temp_c = finite_or(ambient_temp_c, 22.0).clamp(-40.0, 70.0);
         let track_temp_c = finite_or(track_temp_c, 32.0).clamp(-40.0, 90.0);
 
-        let mut heat_rate_c_per_s = 0.08 * lat_kn + 2.8 * slip + 14.0 * lock + 0.025 * speed;
+        let base_heat = 0.14 * lat_kn + 3.4 * slip + 14.0 * lock + 0.044 * speed;
+        let mut heat_rate_c_per_s = base_heat * spec.heat_up_rate;
 
         let is_wet_tyre_on_dry = self.compound.is_wet() && w < 0.15;
         if is_wet_tyre_on_dry {
@@ -233,16 +319,15 @@ impl TyreState {
             heat_rate_c_per_s += 3.2 * (spec.dry_overheat_factor - 1.0) * dryness;
         }
 
-        let target_base = 0.45 * ambient_temp_c + 0.55 * track_temp_c;
-        let air_cool_coeff = 0.018 + 0.0012 * speed;
-        let water_cool_coeff = 0.055 * w * (0.4 + 0.02 * speed);
+        let target_base = 0.40 * ambient_temp_c + 0.60 * track_temp_c;
+        let air_cool_coeff = spec.air_cooling_factor + 0.0008 * speed;
+        let water_cool_coeff = spec.water_cooling_factor * w * (0.4 + 0.02 * speed);
         let cool_rate_c_per_s = (self.temp_c - target_base) * (air_cool_coeff + water_cool_coeff);
 
-        self.temp_c =
-            (self.temp_c + (heat_rate_c_per_s - cool_rate_c_per_s) * dt).clamp(10.0, 190.0);
+        self.temp_c = (self.temp_c + (heat_rate_c_per_s - cool_rate_c_per_s) * dt)
+            .clamp(MIN_TYRE_TEMP_C, MAX_TYRE_TEMP_C);
 
-        let overheat_excess = (self.temp_c - spec.optimal_temp_max_c).max(0.0);
-        let overheat_mult = 1.0 + 0.025 * overheat_excess;
+        let thermal_wear_mult = self.temperature_wear_factor_for(self.temp_c, &spec);
         let slip_mult = 1.0 + 1.8 * slip;
         let lock_mult = 1.0 + 6.5 * lock;
         let dry_wet_mult = if is_wet_tyre_on_dry {
@@ -253,7 +338,7 @@ impl TyreState {
         };
 
         let wear_delta =
-            dist * spec.wear_rate_per_m * overheat_mult * slip_mult * lock_mult * dry_wet_mult
+            dist * spec.wear_rate_per_m * thermal_wear_mult * slip_mult * lock_mult * dry_wet_mult
                 + lock * 0.0018 * dt;
         self.wear = (self.wear + wear_delta.max(0.0)).clamp(0.0, 1.0);
     }
@@ -341,7 +426,6 @@ mod tests {
                 "{compound:?} did not show a steeper post-cliff grip drop"
             );
 
-            // Confirm natural wear accumulates over driving steps.
             let mut running = TyreState::new(compound, opt_temp);
             for _ in 0..300 {
                 running.update(1.0 / 60.0, 1.1, 7000.0, 0.12, 0.0, 65.0, 22.0, 34.0, wet);
@@ -350,16 +434,76 @@ mod tests {
             assert!(running.temp_c.is_finite());
         }
 
-        // Slick aquaplaning at track_wetness == 0.6 vs dry.
         let slick_dry = TyreState::new(TyreCompound::Medium, 108.0).effective_grip(0.0, 75.0);
         let slick_aqua = TyreState::new(TyreCompound::Medium, 108.0).effective_grip(0.6, 75.0);
         assert!(slick_aqua < slick_dry * 0.55);
 
-        // FullWet rapid overheating at track_wetness == 0.0.
         let mut full_wet_dry = TyreState::new(TyreCompound::FullWet, 65.0);
         for _ in 0..600 {
             full_wet_dry.update(1.0 / 60.0, 1.2, 8000.0, 0.08, 0.0, 70.0, 24.0, 38.0, 0.0);
         }
         assert!(full_wet_dry.temp_c > 105.0);
+    }
+
+    #[test]
+    fn thermal_bounds_and_grip_floor_always_hold() {
+        for compound in [
+            TyreCompound::Soft,
+            TyreCompound::Medium,
+            TyreCompound::Hard,
+            TyreCompound::Intermediate,
+            TyreCompound::FullWet,
+        ] {
+            let mut freezing = TyreState::new(compound, -50.0);
+            assert_eq!(freezing.temp_c, MIN_TYRE_TEMP_C);
+            assert!(freezing.thermal_grip_multiplier() > 0.15);
+            assert!(freezing.effective_grip(1.0, 100.0) > 0.15);
+
+            let mut scorching = TyreState::new(compound, 500.0);
+            assert_eq!(scorching.temp_c, MAX_TYRE_TEMP_C);
+            assert!(scorching.thermal_grip_multiplier() > 0.15);
+            assert!(scorching.effective_grip(1.0, 100.0) > 0.15);
+
+            for _ in 0..1200 {
+                freezing.update(1.0 / 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, -30.0, -20.0, 1.0);
+                scorching.update(1.0 / 60.0, 2.0, 45_000.0, 3.0, 1.0, 95.0, 55.0, 70.0, 0.0);
+            }
+            assert!((MIN_TYRE_TEMP_C..=MAX_TYRE_TEMP_C).contains(&freezing.temp_c));
+            assert!((MIN_TYRE_TEMP_C..=MAX_TYRE_TEMP_C).contains(&scorching.temp_c));
+        }
+    }
+
+    #[test]
+    fn thermal_curves_soft_hot_vs_cool_hard_cold_graining_and_wet_dry_overheat() {
+        let dt = 1.0 / 60.0;
+        let mut soft_cool = TyreState::new(TyreCompound::Soft, 55.0);
+        let mut hard_cool = TyreState::new(TyreCompound::Hard, 55.0);
+        for _ in 0..3600 {
+            soft_cool.update(dt, 1.1, 10_000.0, 0.10, 0.0, 65.0, 16.0, 22.0, 0.0);
+            hard_cool.update(dt, 1.1, 10_000.0, 0.10, 0.0, 65.0, 16.0, 22.0, 0.0);
+        }
+        assert!(soft_cool.temp_c > hard_cool.temp_c + 10.0);
+        assert!(hard_cool.temp_c < TyreCompound::Hard.spec().cold_graining_threshold_c);
+        assert!(soft_cool.effective_grip(0.0, 65.0) > hard_cool.effective_grip(0.0, 65.0) + 0.12);
+
+        let mut soft_hot = TyreState::new(TyreCompound::Soft, 100.0);
+        let mut hard_hot = TyreState::new(TyreCompound::Hard, 100.0);
+        for _ in 0..5400 {
+            soft_hot.update(dt, 1.1, 10_000.0, 0.10, 0.0, 65.0, 35.0, 52.0, 0.0);
+            hard_hot.update(dt, 1.1, 10_000.0, 0.10, 0.0, 65.0, 35.0, 52.0, 0.0);
+        }
+        assert!(soft_hot.temp_c > TyreCompound::Soft.spec().overheat_blister_threshold_c);
+        assert!(soft_hot.wear > hard_hot.wear * 2.5);
+
+        for wet_comp in [TyreCompound::Intermediate, TyreCompound::FullWet] {
+            let mut dry_wet = TyreState::new(wet_comp, wet_comp.optimal_temp_midpoint_c());
+            let mut rain_wet = TyreState::new(wet_comp, wet_comp.optimal_temp_midpoint_c());
+            for _ in 0..1800 {
+                dry_wet.update(dt, 1.1, 9_000.0, 0.09, 0.0, 68.0, 24.0, 38.0, 0.05);
+                rain_wet.update(dt, 1.1, 9_000.0, 0.09, 0.0, 68.0, 18.0, 20.0, 0.65);
+            }
+            assert!(dry_wet.temp_c > wet_comp.spec().overheat_blister_threshold_c);
+            assert!(dry_wet.wear > rain_wet.wear * 2.0);
+        }
     }
 }

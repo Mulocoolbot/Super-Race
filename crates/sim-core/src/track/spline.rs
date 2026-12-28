@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{SimError, SimResult};
 use crate::physics::{CAR_HALF_LENGTH, CAR_HALF_WIDTH};
+use crate::track::climate::ClimateProfile;
 use crate::track::surface::{SurfaceZone, TrackSide};
 use crate::{NUM_CARS, NUM_TEAMS};
 
@@ -86,6 +87,8 @@ pub struct GravelTrapSegment {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackData {
     pub name: String,
+    #[serde(default)]
+    pub climate_profile: ClimateProfile,
     pub control_points: Vec<ControlPoint>,
     pub sector_splits_m: [f32; 2],
     pub drs_zones: Vec<DrsZone>,
@@ -125,6 +128,7 @@ pub struct TrackProjection {
 #[derive(Debug, Clone)]
 pub struct Track {
     pub name: String,
+    pub climate_profile: ClimateProfile,
     pub total_length: f32,
     pub sector_splits_m: [f32; 2],
     pub drs_zones: Vec<DrsZone>,
@@ -138,12 +142,13 @@ pub struct Track {
 }
 
 impl Track {
-    pub fn from_data(data: TrackData) -> SimResult<Self> {
+    pub fn from_data(mut data: TrackData) -> SimResult<Self> {
         if data.name.trim().is_empty() {
             return Err(SimError::InvalidTrack(
                 "track name must not be empty".into(),
             ));
         }
+        data.climate_profile.validate_and_normalize()?;
         if data.control_points.len() < 8 {
             return Err(SimError::InvalidTrack(format!(
                 "expected at least 8 control points, got {}",
@@ -276,6 +281,7 @@ impl Track {
 
         Ok(Self {
             name: data.name,
+            climate_profile: data.climate_profile,
             total_length,
             sector_splits_m: data.sector_splits_m,
             drs_zones: data.drs_zones,
@@ -510,6 +516,7 @@ impl Track {
 
         let data = TrackData {
             name: self.name.clone(),
+            climate_profile: self.climate_profile,
             control_points,
             sector_splits_m: self.sector_splits_m,
             drs_zones: self.drs_zones.clone(),

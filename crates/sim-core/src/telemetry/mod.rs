@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+use crate::strategy::{Difficulty, TacticalDirective};
 use crate::track::SurfaceZone;
 use crate::tyres::TyreCompound;
-use crate::weather::WeatherCondition;
+use crate::weather::{LapPreset, WeatherCondition, WeatherRadar};
 use crate::{NUM_CARS, NUM_TEAMS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -70,7 +71,7 @@ pub struct WeatherTelemetry {
     pub rain_intensity: f32,
     pub drying_line_factor: f32,
     pub track_temp_c: f32,
-    pub air_temp_c: f32,
+    pub ambient_temp_c: f32,
     pub forecast_wetness: [f32; 5],
 }
 
@@ -120,6 +121,8 @@ pub struct CarTelemetry {
     pub tyre_compound: TyreCompound,
     pub tyre_wear: f32,
     pub tyre_temp_c: f32,
+    pub tactical_directive: TacticalDirective,
+    pub effective_style_vec: [f32; 5],
     pub fuel_kg: f32,
     pub surface_zone: SurfaceZone,
     pub slip_angle_rad: f32,
@@ -144,7 +147,13 @@ pub struct TelemetryFrame {
     pub tick: u64,
     pub race_time_sec: f64,
     pub session_phase: SessionPhase,
+    pub difficulty: Difficulty,
+    pub lap_preset: LapPreset,
     pub total_laps: u16,
+    pub ambient_temp_c: f32,
+    pub track_temp_c: f32,
+    pub weather_state: WeatherCondition,
+    pub weather_radar: WeatherRadar,
     pub weather: WeatherTelemetry,
     pub race_control: RaceControlTelemetry,
     pub cars: [CarTelemetry; NUM_CARS],
@@ -173,5 +182,71 @@ impl TelemetryFrame {
             return false;
         };
         pit_box.occupied_by_car_id == Some(car.teammate_car_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::physics::CarAction;
+    use crate::roster::RosterManager;
+    use crate::strategy::{GameMode, PreRaceStrategy};
+    use crate::track::load_track_from_path;
+    use crate::weather::WeatherConfig;
+    use crate::world::SimWorld;
+    use crate::OBS_DIM;
+
+    #[test]
+    fn telemetry_frame_json_roundtrip_and_observation_bounds() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates dir")
+            .parent()
+            .expect("workspace root")
+            .join("assets")
+            .join("tracks")
+            .join("monza.json");
+        let track = load_track_from_path(&path).expect("load monza.json");
+        let roster = RosterManager::default_f1_roster()
+            .resolve_grid(Some(0), None)
+            .expect("resolve grid");
+        let cfg = crate::strategy::SessionConfig {
+            game_mode: GameMode::QuickRace,
+            difficulty: Difficulty::Hard,
+            lap_preset: LapPreset::Laps10,
+            weather_config: WeatherConfig::CareerAuto,
+            player_car_id: 0,
+            race_seed: 202616,
+            strategies: [PreRaceStrategy::default(); NUM_CARS],
+        };
+        let mut world = SimWorld::from_session_config(track, cfg, &roster).expect("build world");
+        let frame = world.step(&[CarAction::default(); NUM_CARS]);
+
+        let obs = world.observe_all();
+        for o in &obs {
+            assert_eq!(o.values.len(), OBS_DIM);
+            assert!(o.is_valid());
+        }
+
+        let json = serde_json::to_string(&frame).expect("serialize TelemetryFrame");
+        let decoded: TelemetryFrame =
+            serde_json::from_str(&json).expect("deserialize TelemetryFrame");
+        assert_eq!(decoded.difficulty, Difficulty::Hard);
+        assert_eq!(decoded.lap_preset, LapPreset::Laps10);
+        assert_eq!(decoded.total_laps, 10);
+        assert_eq!(decoded.ambient_temp_c, frame.ambient_temp_c);
+        assert_eq!(decoded.track_temp_c, frame.track_temp_c);
+        assert_eq!(decoded.weather_state, frame.weather_state);
+        assert_eq!(decoded.weather_radar, frame.weather_radar);
+        assert_eq!(
+            decoded.cars[0].tactical_directive,
+            frame.cars[0].tactical_directive
+        );
+        assert_eq!(
+            decoded.cars[0].effective_style_vec,
+            frame.cars[0].effective_style_vec
+        );
     }
 }

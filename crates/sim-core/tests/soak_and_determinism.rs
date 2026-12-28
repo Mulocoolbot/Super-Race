@@ -827,3 +827,125 @@ fn test_190_pair_collision_tail_of_grid() {
         "tail cars 18 & 19 never collided: min_dist={min_dist}"
     );
 }
+
+#[test]
+fn test_sprint16_multi_lap_multi_weather_soak_and_determinism() {
+    use sim_core::{
+        Difficulty, GameMode, LapPreset, PreRaceStrategy, RosterManager, SessionConfig,
+        TacticalDirective, WeatherConfig, WeatherPreset, MAX_TYRE_TEMP_C, MIN_TYRE_TEMP_C,
+    };
+
+    let track = load_monza_track();
+    let controller = SimpleTestController::new();
+    let roster = RosterManager::default_f1_roster()
+        .resolve_grid(Some(0), None)
+        .expect("resolve default roster");
+
+    let scenarios: [(LapPreset, WeatherConfig, u64); 7] = [
+        (
+            LapPreset::Laps5,
+            WeatherConfig::QuickRace {
+                preset: WeatherPreset::Rain,
+                dynamic_weather: false,
+            },
+            1101,
+        ),
+        (
+            LapPreset::Laps5,
+            WeatherConfig::QuickRace {
+                preset: WeatherPreset::Hot,
+                dynamic_weather: true,
+            },
+            1102,
+        ),
+        (
+            LapPreset::Laps10,
+            WeatherConfig::QuickRace {
+                preset: WeatherPreset::Normal,
+                dynamic_weather: true,
+            },
+            1103,
+        ),
+        (
+            LapPreset::Laps10,
+            WeatherConfig::QuickRace {
+                preset: WeatherPreset::Cold,
+                dynamic_weather: false,
+            },
+            1104,
+        ),
+        (LapPreset::Full, WeatherConfig::CareerAuto, 1105),
+        (LapPreset::Laps10, WeatherConfig::CareerAuto, 1106),
+        (LapPreset::Laps5, WeatherConfig::CareerAuto, 1107),
+    ];
+
+    for (lap_preset, weather_config, seed) in scenarios {
+        let starting_tyre = match weather_config {
+            WeatherConfig::QuickRace {
+                preset: WeatherPreset::Rain,
+                ..
+            } => TyreCompound::Intermediate,
+            WeatherConfig::QuickRace {
+                preset: WeatherPreset::Hot,
+                ..
+            } => TyreCompound::Hard,
+            _ => TyreCompound::Medium,
+        };
+        let cfg = SessionConfig {
+            game_mode: if matches!(weather_config, WeatherConfig::CareerAuto) {
+                GameMode::Career
+            } else {
+                GameMode::QuickRace
+            },
+            difficulty: Difficulty::Hard,
+            lap_preset,
+            weather_config,
+            player_car_id: 0,
+            race_seed: seed,
+            strategies: [PreRaceStrategy {
+                starting_tyre,
+                directive: TacticalDirective::Auto,
+            }; NUM_CARS],
+        };
+
+        let mut w1 =
+            SimWorld::from_session_config(track.clone(), cfg.clone(), &roster).expect("world 1");
+        let mut w2 = SimWorld::from_session_config(track.clone(), cfg, &roster).expect("world 2");
+
+        let mut last_f1 = None;
+        let mut last_f2 = None;
+        for tick in 0..1800_u32 {
+            let a1 = controller.compute_actions(&w1);
+            let a2 = controller.compute_actions(&w2);
+            let f1 = w1.step(&a1);
+            let f2 = w2.step(&a2);
+            for c in &f1.cars {
+                assert!(c.speed_mps.is_finite() && c.speed_mps >= 0.0 && c.speed_mps <= 130.0);
+                assert!(
+                    c.tyre_temp_c.is_finite()
+                        && (MIN_TYRE_TEMP_C..=MAX_TYRE_TEMP_C).contains(&c.tyre_temp_c)
+                );
+                assert!(c.tyre_wear.is_finite() && (0.0..=1.0).contains(&c.tyre_wear));
+            }
+            if tick % 180 == 0 {
+                for obs in w1.observe_all() {
+                    assert!(obs.is_valid());
+                }
+            }
+            last_f1 = Some(f1);
+            last_f2 = Some(f2);
+        }
+
+        let h1 = w1.state_hash();
+        let h2 = w2.state_hash();
+        assert_eq!(h1, h2, "state_hash mismatch on seed={seed}");
+        assert_eq!(
+            serde_json::to_string(&last_f1.unwrap()).unwrap(),
+            serde_json::to_string(&last_f2.unwrap()).unwrap(),
+            "TelemetryFrame JSON mismatch on seed={seed}"
+        );
+        println!(
+            "sprint16_soak_ok: preset={lap_preset:?} weather={weather_config:?} seed={seed} hash={h1:#018x}"
+        );
+    }
+}

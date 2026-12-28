@@ -29,9 +29,17 @@ Dokumen ini mengunci urutan eksekusi, batas deliverable, Definition of Done (DoD
   - `assets/tracks/monza.json` lolos validator ketat dengan 20 slot grid bebas *overlap* dan 10 pit box di dalam segmen pit lane.
   - `cargo test --workspace` lulus 100% dengan 20 mobil aktif tanpa dependensi Bevy/grafis/PyO3 pada `sim-core`.
 
-## Sprint 2 — PyO3 Bridge (`crates/py-bridge`), Pelatihan 20 Pembalap RL & Inferensi Rust Murni
+## Sprint 1.6 — Roster Resmi, Fisika Termal/Iklim, Cuaca Dinamis & Kontrak Strategi
 
-- **Cakupan**: Implementasi `crates/py-bridge` via PyO3 + Maturin, lingkungan Gymnasium multi-agent di `ml/` yang mengonsumsi `CarObservation` relatif, pelatihan PPO/SAC dengan strategi **policy sharing** (4–6 arketipe kepribadian: *late-braker*, *tyre whisperer*, *wet specialist*, *defensive*, *aggressive overtaker*, *consistent metronome*, atau vektor parameter gaya balap sebagai input tambahan) dan domain randomization cuaca untuk seluruh 20 pembalap F1, ekspor bobot kebijakan ringan, serta engine inferensi forward-pass Rust murni di dalam `sim-core`.
+- **Cakupan**: Penambahan *single source of truth* `assets/roster.json` (10 tim, 20 pembalap, 6 arketipe 5D, konvensi T-Cam `#111111`/`#E8FF00`, `#17` dipensiunkan) beserta `RosterManager` dan `PlayerCharacterOverride` dengan resolusi bentrok nomor deterministik; perluasan `assets/tracks/monza.json` dan `track/` dengan `ClimateProfile` kalender F1 September Monza; upgrade fisika termal 5 kompon ban (*cold graining*, *overheat blistering*, *water cooling* vs *drying line*); dynamic weather probabilistik proporsional `LapPreset` (`5/7/10/15/Full`) + override `QuickRace` + `WeatherRadar` 5 lap; kontrak strategi (`GameMode`, `Difficulty`, `PreRaceStrategy`, `TacticalDirective`, `SessionConfig`, `compute_effective_style_vec`, baseline `generate_ai_strategies`); serta perluasan final `CarObservation` (`OBS_DIM = 31`) dan `TelemetryFrame`.
+- **Definition of Done**:
+  - `assets/roster.json` dan `assets/tracks/monza.json` lulus validator ketat tanpa `panic!`.
+  - Seluruh tes termal ban, skala `LapPreset`, override cuaca, `WeatherRadar`, `compute_effective_style_vec`, dan `OBS_DIM = 31` lulus 100% di `cargo test --workspace`.
+  - `sim-core` tetap bebas dependensi Bevy/grafis/PyO3 dan 0 alokasi di hot loop.
+
+## Sprint 2 — PyO3 Bridge (`crates/py-bridge`), Pelatihan 20 Pembalap RL & AI Pre-Race Strategist
+
+- **Cakupan**: Implementasi `crates/py-bridge` via PyO3 + Maturin, lingkungan Gymnasium multi-agent di `ml/` yang mengonsumsi `CarObservation` relatif (`OBS_DIM = 31`), pelatihan PPO/SAC dengan strategi **policy sharing** dan pengacakan penuh pada `effective_style_vec` 5D serta variasi suhu/cuaca untuk seluruh 20 pembalap F1, pengembangan **AI Pre-Race Strategist & Race Engineer** untuk level `Easy`, `Medium`, dan `Hard`, ekspor bobot kebijakan ringan, serta engine inferensi forward-pass Rust murni di dalam `sim-core`.
 - **Definition of Done**:
   - `maturin develop` berhasil dan uji paritas membuktikan transisi state via `py-bridge` 100% identik dengan eksekusi native `sim-core`.
   - Kebijakan 20 pembalap RL mampu menyelesaikan lap Monza bersih dalam kondisi kering dan basah tanpa keluar lintasan berulang.
@@ -40,7 +48,7 @@ Dokumen ini mengunci urutan eksekusi, batas deliverable, Definition of Done (DoD
 
 ## Sprint 3 — Blender CLI Asset Pipeline (`assets_pipeline/`) & Klien 3D Bevy Trackmania (Monza)
 
-- **Cakupan**: Pembuatan skrip otomasi Blender CLI (`bpy`) untuk Sirkuit Monza 4 lapis (DEM, OSM, hero landmarks, instancing/LOD) serta aset mobil F1 modular breakable dengan **10 tekstur livery tim** (lebih hemat VRAM dibanding livery individu per mobil) dikombinasikan dengan `car_number` dan warna T-Cam (Hitam / Kuning Stabilo), budget poligon LOD0 ketat **20.000–30.000 tris per mobil**, starting lights, LED marshal, dan pembatas lintasan sesuai konvensi node `.glb`. Implementasi `crates/super-race-client` berbasis Bevy ECS + Avian3D/Rapier3D (visual destruction), resolver path aset macOS `current_exe()`, efek spray hujan, dan drying line visual.
+- **Cakupan**: Pembuatan skrip otomasi Blender CLI (`bpy`) untuk Sirkuit Monza 4 lapis (DEM, OSM, hero landmarks, instancing/LOD) serta aset mobil F1 modular breakable dengan **10 tekstur livery tim** dari `assets/roster.json` (lebih hemat VRAM dibanding livery individu per mobil) dikombinasikan dengan `car_number` dan warna T-Cam (`#111111` / `#E8FF00`), budget poligon LOD0 ketat **20.000–30.000 tris per mobil**, **4 mode kamera pemain** (`Broadcast / Cinematic`, `3rd Person Wide POV`, `3rd Person Mid POV`, `1st Person POV`), starting lights, LED marshal, dan pembatas lintasan sesuai konvensi node `.glb`. Implementasi `crates/super-race-client` berbasis Bevy ECS + Avian3D/Rapier3D (visual destruction), resolver path aset macOS `current_exe()`, efek spray hujan, dan drying line visual.
 - **Definition of Done**:
   - Seluruh `.glb` hasil ekspor lolos pemeriksaan nama node wajib (`WHEEL_FL`, `WHEEL_FR`, `WHEEL_RL`, `WHEEL_RR`, `BREAKABLE_Wing_Front`, `BREAKABLE_Wing_Rear`, `DRS_Flap`, `COLLIDER_Barrier`, `LIGHT_Start_01..05`, `LED_Marshal_Sector1..3`).
   - `cargo run --release -p super-race-client` menampilkan balapan 20 mobil RL di Monza pada target 60 FPS (LOD0 20.000–30.000 tris/mobil) dengan animasi roda, steering, bukaan DRS, dan sayap lepas rigid-body saat tabrakan.
@@ -56,7 +64,7 @@ Dokumen ini mengunci urutan eksekusi, batas deliverable, Definition of Done (DoD
 
 ## Sprint 5 — AI TV Director, Duo Komentator AI, Audio Worker & HUD Telemetri F1
 
-- **Cakupan**: Pelatihan AI TV Director dari replay telemetri dengan predictive lookahead reward 3–5 detik dan penalti anti-jitter, integrasi kamera otomatis di `super-race-client`, pipeline Duo Komentator AI (fine-tuned SLM 0.5B–1.5B LoRA + Hype & Interruption Classifier + Piper/Kokoro ONNX TTS) di background thread + audio playback worker lock-free, serta HUD telemetri F1 minimalis tanpa clutter (tower timing live, badge bendera, radar cuaca, telemetri ban/DRS).
+- **Cakupan**: Pelatihan AI TV Director dari replay telemetri dengan predictive lookahead reward 3–5 detik dan penalti anti-jitter, integrasi kamera otomatis di `super-race-client`, pipeline Duo Komentator AI (fine-tuned SLM 0.5B–1.5B LoRA + Hype & Interruption Classifier + Piper/Kokoro ONNX TTS) di background thread + audio playback worker lock-free, HUD telemetri F1 minimalis tanpa clutter (tower timing live, badge bendera, radar cuaca, telemetri ban/DRS), serta **UI menu Quick Race, Career Mode, Character Editor, Pre-Race Strategy Menu bergaya MotoGP, dan *save state* musim**.
 - **Definition of Done**:
   - AI TV Director tidak menghasilkan pergantian kamera osilatif (rasio cut per menit berada di batas nyaman siaran) dan menangkap kejadian overtake/insiden dari replay uji.
   - Duo Komentator AI menghasilkan dialog kontekstual dua persona dengan interupsi hype pada momen kritis tanpa menyebabkan drop frame di bawah 60 FPS pada Bevy main thread.

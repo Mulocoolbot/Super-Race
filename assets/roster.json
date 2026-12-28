@@ -1,0 +1,300 @@
+{
+  "tcam_colors": {
+    "primary_hex": "#111111",
+    "secondary_hex": "#E8FF00"
+  },
+  "teams": [
+    {
+      "team_id": 0,
+      "name": "Scuderia Valenti",
+      "code": "VAL",
+      "country_code": "ITA",
+      "livery": {
+        "primary_hex": "#D91E2A",
+        "secondary_hex": "#141416",
+        "accent_hex": "#D4AF37"
+      }
+    },
+    {
+      "team_id": 1,
+      "name": "Nordstern Racing",
+      "code": "NOR",
+      "country_code": "GER",
+      "livery": {
+        "primary_hex": "#BFC5CC",
+        "secondary_hex": "#121518",
+        "accent_hex": "#00D2BE"
+      }
+    },
+    {
+      "team_id": 2,
+      "name": "Apex Dynamics GP",
+      "code": "APX",
+      "country_code": "AUT",
+      "livery": {
+        "primary_hex": "#0B1B3D",
+        "secondary_hex": "#1A2233",
+        "accent_hex": "#F5C400"
+      }
+    },
+    {
+      "team_id": 3,
+      "name": "Westbrook Motorsport",
+      "code": "WST",
+      "country_code": "GBR",
+      "livery": {
+        "primary_hex": "#FF6B00",
+        "secondary_hex": "#1E1F22",
+        "accent_hex": "#F4F6F8"
+      }
+    },
+    {
+      "team_id": 4,
+      "name": "Kurogane Works F1",
+      "code": "KUR",
+      "country_code": "JPN",
+      "livery": {
+        "primary_hex": "#F5F5F0",
+        "secondary_hex": "#2B2E34",
+        "accent_hex": "#E1251B"
+      }
+    },
+    {
+      "team_id": 5,
+      "name": "Veloce-Aurelia Racing",
+      "code": "VEL",
+      "country_code": "FRA",
+      "livery": {
+        "primary_hex": "#0057E7",
+        "secondary_hex": "#1B2028",
+        "accent_hex": "#FF3B8D"
+      }
+    },
+    {
+      "team_id": 6,
+      "name": "Helvetia Motorsport",
+      "code": "HLV",
+      "country_code": "SUI",
+      "livery": {
+        "primary_hex": "#39FF14",
+        "secondary_hex": "#101214",
+        "accent_hex": "#E2E6EA"
+      }
+    },
+    {
+      "team_id": 7,
+      "name": "Caledonia Grand Prix",
+      "code": "CAL",
+      "country_code": "GBR",
+      "livery": {
+        "primary_hex": "#00594C",
+        "secondary_hex": "#181C1B",
+        "accent_hex": "#C8A96B"
+      }
+    },
+    {
+      "team_id": 8,
+      "name": "Pacifico Corsa",
+      "code": "PAC",
+      "country_code": "USA",
+      "livery": {
+        "primary_hex": "#2B6CB0",
+        "secondary_hex": "#1C2536",
+        "accent_hex": "#FF5A36"
+      }
+    },
+    {
+      "team_id": 9,
+      "name": "Boreal Motorsport",
+      "code": "BOR",
+      "country_code": "FIN",
+      "livery": {
+        "primary_hex": "#00A8E8",
+        "secondary_hex": "#162044",
+        "accent_hex": "#F0F4F8"
+      }
+    }
+  ],
+  "drivers": [
+    {
+      "car_id": 0,
+      "team_id": 0,
+      "preferred_number": 12,
+      "name": "Lorenzo Moretti",
+      "short_code": "MOR",
+      "country_code": "ITA",
+      "archetype": "ApexQualifier"
+    },
+    {
+      "car_id": 1,
+      "team_id": 0,
+      "preferred_number": 48,
+      "name": "Matteo Bellini",
+      "short_code": "BEL",
+      "country_code": "ITA",
+      "archetype": "SmoothAllRounder"
+    },
+    {
+      "car_id": 2,
+      "team_id": 1,
+      "preferred_number": 7,
+      "name": "Lukas Weber",
+      "short_code": "WEB",
+      "country_code": "GER",
+      "archetype": "TyreWhisperer"
+    },
+    {
+      "car_id": 3,
+      "team_id": 1,
+      "preferred_number": 64,
+      "name": "Oliver Vance",
+      "short_code": "VAN",
+      "country_code": "GBR",
+      "archetype": "ApexQualifier"
+    },
+    {
+      "car_id": 4,
+      "team_id": 2,
+      "preferred_number": 1,
+      "name": "Bram van Dijk",
+      "short_code": "VDJ",
+      "country_code": "NED",
+      "archetype": "RainMaster"
+    },
+    {
+      "car_id": 5,
+      "team_id": 2,
+      "preferred_number": 25,
+      "name": "Diego Salazar",
+      "short_code": "SAL",
+      "country_code": "MEX",
+      "archetype": "IronDefender"
+    },
+    {
+      "car_id": 6,
+      "team_id": 3,
+      "preferred_number": 5,
+      "name": "Callum Brooks",
+      "short_code": "BRK",
+      "country_code": "GBR",
+      "archetype": "LateBraker"
+    },
+    {
+      "car_id": 7,
+      "team_id": 3,
+      "preferred_number": 79,
+      "name": "Liam Mercer",
+      "short_code": "MER",
+      "country_code": "AUS",
+      "archetype": "SmoothAllRounder"
+    },
+    {
+      "car_id": 8,
+      "team_id": 4,
+      "preferred_number": 21,
+      "name": "Renji Takahashi",
+      "short_code": "TAK",
+      "country_code": "JPN",
+      "archetype": "LateBraker"
+    },
+    {
+      "car_id": 9,
+      "team_id": 4,
+      "preferred_number": 86,
+      "name": "Arya Pratama",
+      "short_code": "PRA",
+      "country_code": "IDN",
+      "archetype": "RainMaster"
+    },
+    {
+      "car_id": 10,
+      "team_id": 5,
+      "preferred_number": 9,
+      "name": "Julien Laurent",
+      "short_code": "LAU",
+      "country_code": "FRA",
+      "archetype": "IronDefender"
+    },
+    {
+      "car_id": 11,
+      "team_id": 5,
+      "preferred_number": 37,
+      "name": "Theo Marchand",
+      "short_code": "MAR",
+      "country_code": "FRA",
+      "archetype": "LateBraker"
+    },
+    {
+      "car_id": 12,
+      "team_id": 6,
+      "preferred_number": 28,
+      "name": "Fabian Keller",
+      "short_code": "KEL",
+      "country_code": "SUI",
+      "archetype": "TyreWhisperer"
+    },
+    {
+      "car_id": 13,
+      "team_id": 6,
+      "preferred_number": 42,
+      "name": "Rafael Mendes",
+      "short_code": "MEN",
+      "country_code": "BRA",
+      "archetype": "ApexQualifier"
+    },
+    {
+      "car_id": 14,
+      "team_id": 7,
+      "preferred_number": 15,
+      "name": "Javier Navarro",
+      "short_code": "NAV",
+      "country_code": "ESP",
+      "archetype": "IronDefender"
+    },
+    {
+      "car_id": 15,
+      "team_id": 7,
+      "preferred_number": 52,
+      "name": "Noah Tremblay",
+      "short_code": "TRE",
+      "country_code": "CAN",
+      "archetype": "SmoothAllRounder"
+    },
+    {
+      "car_id": 16,
+      "team_id": 8,
+      "preferred_number": 19,
+      "name": "Ethan Carter",
+      "short_code": "CAR",
+      "country_code": "USA",
+      "archetype": "LateBraker"
+    },
+    {
+      "car_id": 17,
+      "team_id": 8,
+      "preferred_number": 33,
+      "name": "Narong Chaiyaporn",
+      "short_code": "CHA",
+      "country_code": "THA",
+      "archetype": "TyreWhisperer"
+    },
+    {
+      "car_id": 18,
+      "team_id": 9,
+      "preferred_number": 71,
+      "name": "Mikko Korhonen",
+      "short_code": "KOR",
+      "country_code": "FIN",
+      "archetype": "RainMaster"
+    },
+    {
+      "car_id": 19,
+      "team_id": 9,
+      "preferred_number": 94,
+      "name": "Emil Lindholm",
+      "short_code": "LIN",
+      "country_code": "DEN",
+      "archetype": "IronDefender"
+    }
+  ]
+}

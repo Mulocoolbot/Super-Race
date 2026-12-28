@@ -7,18 +7,23 @@ use crate::physics::{
     wrap_pi, CarAction, VehicleState, CAR_HALF_WIDTH, DAMAGE_FRONT_WING, DAMAGE_REAR_WING,
     DAMAGE_SUSPENSION, DEFAULT_FUEL_KG, FIXED_DT, SUBSTEPS, SUBSTEP_DT,
 };
+use crate::roster::{ResolvedDriver, RosterManager};
+use crate::strategy::{
+    compute_effective_style_vec, AutoDirectiveContext, Difficulty, GameMode, SessionConfig,
+    TacticalDirective,
+};
 use crate::telemetry::{
     CarTelemetry, PitBox, RaceControlTelemetry, SessionPhase, TCamColor, TelemetryFrame, TrackFlag,
 };
 use crate::track::{Track, TrackProjection};
 use crate::tyres::TyreCompound;
-use crate::weather::WeatherState;
+use crate::weather::{LapPreset, WeatherConfig, WeatherState};
 pub use crate::{CARS_PER_TEAM, NUM_CARS, NUM_TEAMS};
 
 pub const DEFAULT_TOTAL_LAPS: u16 = 53;
 pub const BLUE_FLAG_GAP_SEC: f32 = 1.2;
 pub const DEFAULT_CAR_NUMBERS: [u8; NUM_CARS] = [
-    1, 11, 44, 63, 16, 55, 4, 81, 14, 18, 10, 31, 23, 2, 22, 3, 77, 24, 27, 20,
+    12, 48, 7, 64, 1, 25, 5, 79, 21, 86, 9, 37, 28, 42, 15, 52, 19, 33, 71, 94,
 ];
 
 const COLLISION_CIRCLE_OFFSET_M: f32 = 1.35;
@@ -33,6 +38,9 @@ pub struct CarRuntimeState {
     pub teammate_car_id: usize,
     pub car_number: u8,
     pub tcam_color: TCamColor,
+    pub base_style_vec: [f32; 5],
+    pub tactical_directive: TacticalDirective,
+    pub effective_style_vec: [f32; 5],
     pub vehicle: VehicleState,
     pub projection: TrackProjection,
     pub lap: u16,
@@ -60,6 +68,10 @@ pub struct SimWorld {
     rng: ChaCha8Rng,
     tick: u64,
     race_time_sec: f64,
+    game_mode: GameMode,
+    difficulty: Difficulty,
+    lap_preset: LapPreset,
+    player_car_id: usize,
     session_phase: SessionPhase,
     total_laps: u16,
     weather: WeatherState,
@@ -71,8 +83,75 @@ pub struct SimWorld {
 
 impl SimWorld {
     pub fn new(track: Track, seed: u64) -> Self {
+        let roster = RosterManager::default_f1_roster()
+            .resolve_grid(None, None)
+            .expect("default F1 roster must always resolve");
+        let total_laps = track.climate_profile.full_race_laps;
+        let weather = WeatherState::from_climate(
+            seed,
+            track.climate_profile,
+            WeatherConfig::CareerAuto,
+            total_laps,
+        );
+        Self::build(
+            track,
+            seed,
+            GameMode::QuickRace,
+            Difficulty::Medium,
+            LapPreset::Full,
+            0,
+            total_laps,
+            weather,
+            &roster,
+            None,
+        )
+    }
+
+    pub fn from_session_config(
+        track: Track,
+        config: SessionConfig,
+        roster: &[ResolvedDriver; NUM_CARS],
+    ) -> SimResult<Self> {
+        if config.player_car_id >= NUM_CARS {
+            return Err(SimError::InvalidCarIndex(config.player_car_id));
+        }
+        let total_laps = config
+            .lap_preset
+            .resolve_laps(track.climate_profile.full_race_laps);
+        let weather = WeatherState::from_climate(
+            config.race_seed,
+            track.climate_profile,
+            config.weather_config,
+            total_laps,
+        );
+        Ok(Self::build(
+            track,
+            config.race_seed,
+            config.game_mode,
+            config.difficulty,
+            config.lap_preset,
+            config.player_car_id,
+            total_laps,
+            weather,
+            roster,
+            Some(&config.strategies),
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        track: Track,
+        seed: u64,
+        game_mode: GameMode,
+        difficulty: Difficulty,
+        lap_preset: LapPreset,
+        player_car_id: usize,
+        total_laps: u16,
+        weather: WeatherState,
+        roster: &[ResolvedDriver; NUM_CARS],
+        strategies: Option<&[crate::strategy::PreRaceStrategy; NUM_CARS]>,
+    ) -> Self {
         let rng = ChaCha8Rng::seed_from_u64(seed);
-        let weather = WeatherState::new(seed);
         let drs_detection_times = vec![[None; NUM_CARS]; track.drs_zones.len()];
 
         let pit_boxes: [PitBox; NUM_TEAMS] = std::array::from_fn(|team_id| {
@@ -97,6 +176,7 @@ impl SimWorld {
             let yaw = sample.tangent[1].atan2(sample.tangent[0]);
             let projection = track.project_point(pos[0], pos[1], Some(s));
 
+            let driver = &roster[i];
             let team_id = i / CARS_PER_TEAM;
             let slot_in_team = i % CARS_PER_TEAM;
             let teammate_car_id = team_id * CARS_PER_TEAM + (1 - slot_in_team);
@@ -105,6 +185,13 @@ impl SimWorld {
             } else {
                 TCamColor::Secondary
             };
+
+            let (starting_tyre, directive) = match strategies {
+                Some(strats) => (strats[i].starting_tyre, strats[i].directive),
+                None => (TyreCompound::Medium, TacticalDirective::default()),
+            };
+            let base_style_vec = driver.base_style_vec;
+            let effective_style_vec = compute_effective_style_vec(base_style_vec, directive, None);
 
             let pre_start = s > 0.5 * track.total_length;
             let (crossed_start_line, sectors_visited_mask, total_distance_m) = if pre_start {
@@ -117,9 +204,12 @@ impl SimWorld {
                 car_id: i,
                 team_id,
                 teammate_car_id,
-                car_number: DEFAULT_CAR_NUMBERS[i],
+                car_number: driver.car_number,
                 tcam_color,
-                vehicle: VehicleState::new(pos, yaw, TyreCompound::Medium, DEFAULT_FUEL_KG),
+                base_style_vec,
+                tactical_directive: directive,
+                effective_style_vec,
+                vehicle: VehicleState::new(pos, yaw, starting_tyre, DEFAULT_FUEL_KG),
                 projection,
                 lap: 1,
                 crossed_start_line,
@@ -147,14 +237,52 @@ impl SimWorld {
             rng,
             tick: 0,
             race_time_sec: 0.0,
+            game_mode,
+            difficulty,
+            lap_preset,
+            player_car_id,
             session_phase: SessionPhase::Race,
-            total_laps: DEFAULT_TOTAL_LAPS,
+            total_laps,
             weather,
             race_control: RaceControlTelemetry::default(),
             cars,
             pit_boxes,
             drs_detection_times,
         }
+    }
+
+    pub fn game_mode(&self) -> GameMode {
+        self.game_mode
+    }
+
+    pub fn difficulty(&self) -> Difficulty {
+        self.difficulty
+    }
+
+    pub fn lap_preset(&self) -> LapPreset {
+        self.lap_preset
+    }
+
+    pub fn total_laps(&self) -> u16 {
+        self.total_laps
+    }
+
+    pub fn player_car_id(&self) -> usize {
+        self.player_car_id
+    }
+
+    pub fn set_car_directive(
+        &mut self,
+        car_idx: usize,
+        directive: TacticalDirective,
+    ) -> SimResult<()> {
+        let car = self
+            .cars
+            .get_mut(car_idx)
+            .ok_or(SimError::InvalidCarIndex(car_idx))?;
+        car.tactical_directive = directive;
+        car.effective_style_vec = compute_effective_style_vec(car.base_style_vec, directive, None);
+        Ok(())
     }
 
     pub fn track(&self) -> &Track {
@@ -263,17 +391,55 @@ impl SimWorld {
                     )
             })
             .count() as u32;
-        self.weather
-            .step(FIXED_DT, self.race_time_sec, racing_line_cars);
+        let race_progress = self.leader_race_progress();
+        self.weather.step_with_progress(
+            FIXED_DT,
+            self.race_time_sec,
+            race_progress,
+            racing_line_cars,
+        );
         self.race_control.wet_race_declared = self.weather.track_wetness >= 0.30;
 
         self.update_laps_and_track_limits(&prev_s, &any_substep_all_four_off);
         self.update_standings();
+        self.update_effective_styles(race_progress);
         self.update_pit_boxes_and_double_stack();
         self.update_blue_flags();
         self.update_drs(&prev_s);
 
         self.build_telemetry_frame()
+    }
+
+    fn leader_race_progress(&self) -> f32 {
+        let total_dist_target = (self.total_laps.max(1) as f32) * self.track.total_length.max(1.0);
+        let leader_dist = self
+            .cars
+            .iter()
+            .filter(|c| !c.dnf)
+            .map(|c| c.total_distance_m)
+            .fold(0.0_f32, f32::max);
+        (leader_dist / total_dist_target).clamp(0.0, 1.0)
+    }
+
+    fn update_effective_styles(&mut self, race_progress: f32) {
+        let wetness = self.weather.track_wetness;
+        for car in &mut self.cars {
+            if matches!(car.tactical_directive, TacticalDirective::Auto) {
+                let ctx = AutoDirectiveContext {
+                    tyre_remaining_life: car.vehicle.tyres.remaining_life(),
+                    tyre_temp_c: car.vehicle.tyres.temp_c,
+                    tyre_optimal_max_c: car.vehicle.tyres.compound.spec().optimal_temp_max_c,
+                    position: car.position,
+                    race_progress,
+                    track_wetness: wetness,
+                };
+                car.effective_style_vec = compute_effective_style_vec(
+                    car.base_style_vec,
+                    TacticalDirective::Auto,
+                    Some(ctx),
+                );
+            }
+        }
     }
 
     pub fn try_observe_car(&self, car_idx: usize) -> SimResult<CarObservation> {
@@ -290,6 +456,9 @@ impl SimWorld {
             &rivals_pos,
             self.weather.track_wetness,
             self.weather.drying_line_dryness,
+            self.weather.ambient_temp_c,
+            self.weather.track_temp_c,
+            car.effective_style_vec,
         ))
     }
 
@@ -310,6 +479,9 @@ impl SimWorld {
                 &rivals_pos,
                 self.weather.track_wetness,
                 self.weather.drying_line_dryness,
+                self.weather.ambient_temp_c,
+                self.weather.track_temp_c,
+                car.effective_style_vec,
             )
         })
     }
@@ -338,6 +510,12 @@ impl SimWorld {
         mix_f32(&mut h, self.weather.drying_line_dryness);
         mix_f32(&mut h, self.weather.ambient_temp_c);
         mix_f32(&mut h, self.weather.track_temp_c);
+        mix_u64(&mut h, self.weather.state_hash_mix());
+        mix_u64(&mut h, self.game_mode as u64);
+        mix_u64(&mut h, self.difficulty.as_u8() as u64);
+        mix_u64(&mut h, self.lap_preset as u64);
+        mix_u64(&mut h, self.player_car_id as u64);
+        mix_u64(&mut h, self.total_laps as u64);
         for &fw in &self.weather.forecast_wetness {
             mix_f32(&mut h, fw);
         }
@@ -358,6 +536,10 @@ impl SimWorld {
             mix_u64(&mut h, c.teammate_car_id as u64);
             mix_u64(&mut h, c.car_number as u64);
             mix_u64(&mut h, c.tcam_color as u64);
+            mix_u64(&mut h, c.tactical_directive.hash_code());
+            for &sv in &c.effective_style_vec {
+                mix_f32(&mut h, sv);
+            }
             mix_f32(&mut h, c.vehicle.pos[0]);
             mix_f32(&mut h, c.vehicle.pos[1]);
             mix_f32(&mut h, c.vehicle.vel[0]);
@@ -890,6 +1072,8 @@ impl SimWorld {
                 tyre_compound: c.vehicle.tyres.compound,
                 tyre_wear: c.vehicle.tyres.remaining_life(),
                 tyre_temp_c: c.vehicle.tyres.temp_c,
+                tactical_directive: c.tactical_directive,
+                effective_style_vec: c.effective_style_vec,
                 fuel_kg: c.vehicle.fuel_kg,
                 surface_zone: c.projection.surface_zone,
                 slip_angle_rad: c.vehicle.slip_angle_rad,
@@ -912,7 +1096,13 @@ impl SimWorld {
             tick: self.tick,
             race_time_sec: self.race_time_sec,
             session_phase: self.session_phase,
+            difficulty: self.difficulty,
+            lap_preset: self.lap_preset,
             total_laps: self.total_laps,
+            ambient_temp_c: self.weather.ambient_temp_c,
+            track_temp_c: self.weather.track_temp_c,
+            weather_state: self.weather.condition,
+            weather_radar: self.weather.radar,
             weather: self.weather.to_telemetry(),
             race_control: self.race_control.clone(),
             cars,

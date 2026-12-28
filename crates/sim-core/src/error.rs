@@ -10,6 +10,8 @@ pub enum SimError {
     Json(#[from] serde_json::Error),
     #[error("invalid track definition: {0}")]
     InvalidTrack(String),
+    #[error("invalid roster definition: {0}")]
+    InvalidRoster(String),
     #[error("invalid car index: {0}")]
     InvalidCarIndex(usize),
 }
