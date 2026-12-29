@@ -14,6 +14,8 @@ pub enum SimError {
     InvalidRoster(String),
     #[error("invalid car index: {0}")]
     InvalidCarIndex(usize),
+    #[error("invalid model: {0}")]
+    InvalidModel(String),
 }
 
 pub type SimResult<T> = Result<T, SimError>;

@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod error;
 pub mod observation;
 pub mod physics;
@@ -14,6 +15,14 @@ pub const NUM_TEAMS: usize = 10;
 pub const CARS_PER_TEAM: usize = 2;
 const _: () = assert!(NUM_TEAMS * CARS_PER_TEAM == NUM_CARS);
 
+pub use ai::{
+    compute_canonical_payload_sha256, compute_step_reward, encode_surrogate_features,
+    f1_points_for_rank, DenseLayer, DriverPolicy, DriverScratch, MlpActivation, MlpNetwork,
+    MlpScratch, ModelFile, RewardInput, RewardOutput, RewardPrevState, SurrogateModel,
+    SurrogatePrediction, SurrogateScratch, F1_POINTS_TABLE, KAPPA_CORNER, MAX_HIDDEN_WIDTH,
+    MODEL_SCHEMA_VERSION, REWARD_DT, STALL_GRACE_TICKS, STALL_TRUNCATE_TICKS, SURROGATE_IN_DIM,
+    SURROGATE_OUT_DIM, V_REF_MPS,
+};
 pub use error::{SimError, SimResult};
 pub use observation::{
     CarObservation, LOOKAHEAD_DISTANCES_M, OBS_DIM, OBS_IDX_AMBIENT_TEMP_NORM,
@@ -30,8 +39,10 @@ pub use roster::{
 };
 pub use strategy::{
     compute_effective_style_vec, generate_ai_strategies, generate_ai_strategies_with_temp,
-    AutoDirectiveContext, Difficulty, GameMode, PreRaceStrategy, SessionConfig, TacticalDirective,
-    TacticalFocus, TempoMode,
+    AutoDirectiveContext, Difficulty, DifficultyConfig, EngineerDecision, GameMode, PlannedStop,
+    PreRaceStrategist, PreRaceStrategy, RaceEngineer, SessionConfig, StintPlan, TacticalDirective,
+    TacticalFocus, TempoMode, DOUBLE_STACK_MIN_GAP_SEC, UNDERCUT_GAP_THRESHOLD_SEC,
+    UNDERCUT_MIN_STUCK_LAPS, VSC_SC_PIT_LOSS_DISCOUNT,
 };
 pub use telemetry::{
     CarTelemetry, PitBox, RaceControlTelemetry, RaceFlags, SectorFlag, SessionPhase, TCamColor,
@@ -50,5 +61,6 @@ pub use weather::{
     WeatherRegime, WeatherState, RADAR_CONFIDENCE_BY_OFFSET, RADAR_HORIZON_LAPS,
 };
 pub use world::{
-    CarRuntimeState, SimWorld, BLUE_FLAG_GAP_SEC, DEFAULT_CAR_NUMBERS, DEFAULT_TOTAL_LAPS,
+    CarRuntimeState, CarStepEvents, SimWorld, BLUE_FLAG_GAP_SEC, DEFAULT_CAR_NUMBERS,
+    DEFAULT_TOTAL_LAPS,
 };

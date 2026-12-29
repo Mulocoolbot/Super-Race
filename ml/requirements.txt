@@ -1,0 +1,6 @@
+maturin>=1.7,<2.0
+numpy>=1.26,<2.0
+torch>=2.2,<3.0
+gymnasium>=0.29,<2.0
+stable-baselines3>=2.3,<3.0
+pytest>=8.0,<9.0

@@ -1,5 +1,8 @@
 {
   "name": "Autodromo Nazionale Monza",
+  "pit_loss_sec": 23.5,
+  "wear_severity": 0.45,
+  "overtaking_difficulty": 0.30,
   "climate_profile": {
     "calendar_month": 9,
     "season_round": 16,

@@ -3,9 +3,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use sim_core::{
-    load_track_from_path, CarAction, Difficulty, GameMode, LapPreset, PreRaceStrategy,
-    RosterManager, SessionConfig, SimWorld, TacticalDirective, TyreCompound, WeatherConfig,
-    WeatherState, FIXED_DT, NUM_CARS,
+    load_track_from_path, CarAction, Difficulty, DriverPolicy, DriverScratch, GameMode, LapPreset,
+    PreRaceStrategist, PreRaceStrategy, RaceEngineer, RosterManager, SessionConfig, SimWorld,
+    SurrogateModel, SurrogateScratch, TacticalDirective, TyreCompound, WeatherConfig, WeatherState,
+    FIXED_DT, NUM_CARS,
 };
 
 struct CountingAllocator;
@@ -107,5 +108,62 @@ fn audit_sprint15_zero_hot_loop_allocations() {
     assert_eq!(
         sprint16_allocs, 0,
         "SessionConfig/Auto/WeatherRadar hot loop allocated {sprint16_allocs} times during 1000 ticks"
+    );
+
+    // Sprint 2 check: zero heap allocations during pure Rust 20-car AI inference + RaceEngineer.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates dir")
+        .parent()
+        .expect("workspace root");
+    let policy = DriverPolicy::load_from_path(&root.join("assets/models/driver_policy.json"))
+        .expect("load driver_policy.json");
+    let surrogate = SurrogateModel::load_from_path(&root.join("assets/models/surrogate_model.json"))
+        .expect("load surrogate_model.json");
+    let track3 = load_track_from_path(&path).expect("load monza.json");
+    let styles: [[f32; 5]; NUM_CARS] = std::array::from_fn(|i| roster[i].base_style_vec);
+    let grid_pos: [u8; NUM_CARS] = std::array::from_fn(|i| (i + 1) as u8);
+    let mut ai_world = SimWorld::new(track3.clone(), 202602);
+    let plans = PreRaceStrategist::plan_grid(
+        Difficulty::Hard,
+        &track3,
+        35.0,
+        0.0,
+        &ai_world.weather().radar,
+        LapPreset::Laps10,
+        10,
+        &styles,
+        &grid_pos,
+        Some(&surrogate),
+        202602,
+    );
+    let mut engineer = RaceEngineer::new(Difficulty::Hard, plans, 0, track3.pit_loss_sec);
+    let mut d_scratch = DriverScratch::default();
+    let mut s_scratch = SurrogateScratch::default();
+
+    let _ = ai_world.step_ai(
+        &policy,
+        &mut d_scratch,
+        Some(&mut engineer),
+        Some(&surrogate),
+        Some(&mut s_scratch),
+    );
+
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    COUNT_ENABLED.store(true, Ordering::SeqCst);
+    for _ in 0..300 {
+        let _ = ai_world.step_ai(
+            &policy,
+            &mut d_scratch,
+            Some(&mut engineer),
+            Some(&surrogate),
+            Some(&mut s_scratch),
+        );
+    }
+    COUNT_ENABLED.store(false, Ordering::SeqCst);
+    let sprint2_allocs = ALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(
+        sprint2_allocs, 0,
+        "SimWorld::step_ai + RaceEngineer allocated {sprint2_allocs} times during 300 ticks"
     );
 }

@@ -108,9 +108,20 @@ pub(crate) fn extract_observation(
         values[i] = sanitize_unit(dist / RAYCAST_MAX_DIST_M, 0.0, 1.0);
     }
 
-    for (i, &look_m) in LOOKAHEAD_DISTANCES_M.iter().enumerate() {
-        let k = track.lookahead_curvature(proj.s, look_m);
-        values[11 + i] = sanitize_unit(k / CURVATURE_NORM, -1.0, 1.0);
+    const CURVATURE_BANDS_M: [[f32; 5]; 3] = [
+        [10.0, 20.0, 30.0, 40.0, 50.0],
+        [55.0, 70.0, 85.0, 100.0, 115.0],
+        [120.0, 140.0, 160.0, 180.0, 200.0],
+    ];
+    for (i, band) in CURVATURE_BANDS_M.iter().enumerate() {
+        let mut peak_k = 0.0_f32;
+        for &look_m in band {
+            let k = track.lookahead_curvature(proj.s, look_m);
+            if k.abs() > peak_k.abs() {
+                peak_k = k;
+            }
+        }
+        values[11 + i] = sanitize_unit(peak_k / CURVATURE_NORM, -1.0, 1.0);
     }
 
     let sample = track.sample_at_s(proj.s);

@@ -1,6 +1,7 @@
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 
+use crate::ai::{DriverPolicy, DriverScratch, SurrogateModel, SurrogateScratch};
 use crate::error::{SimError, SimResult};
 use crate::observation::{extract_observation, CarObservation};
 use crate::physics::{
@@ -9,8 +10,8 @@ use crate::physics::{
 };
 use crate::roster::{ResolvedDriver, RosterManager};
 use crate::strategy::{
-    compute_effective_style_vec, AutoDirectiveContext, Difficulty, GameMode, SessionConfig,
-    TacticalDirective,
+    compute_effective_style_vec, AutoDirectiveContext, Difficulty, EngineerDecision, GameMode,
+    RaceEngineer, SessionConfig, TacticalDirective,
 };
 use crate::telemetry::{
     CarTelemetry, PitBox, RaceControlTelemetry, SessionPhase, TCamColor, TelemetryFrame, TrackFlag,
@@ -30,6 +31,19 @@ const COLLISION_CIRCLE_OFFSET_M: f32 = 1.35;
 const COLLISION_CIRCLE_RADIUS_M: f32 = 1.00;
 const ALL_FOUR_WHEELS_MARGIN_M: f32 = 0.95;
 const DRS_DETECTION_WINDOW_SEC: f64 = 1.0;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CarStepEvents {
+    pub max_lockup: f32,
+    pub wall_hit: bool,
+    pub wall_impact_speed: f32,
+    pub car_hit: bool,
+    pub hit_teammate: bool,
+    pub car_impact_rel_speed: f32,
+    pub delta_s_m: f32,
+    pub completed_lap: bool,
+    pub new_track_limit_warning: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct CarRuntimeState {
@@ -79,6 +93,7 @@ pub struct SimWorld {
     cars: [CarRuntimeState; NUM_CARS],
     pit_boxes: [PitBox; NUM_TEAMS],
     drs_detection_times: Vec<[Option<(u16, f64)>; NUM_CARS]>,
+    last_step_events: [CarStepEvents; NUM_CARS],
 }
 
 impl SimWorld {
@@ -248,6 +263,7 @@ impl SimWorld {
             cars,
             pit_boxes,
             drs_detection_times,
+            last_step_events: [CarStepEvents::default(); NUM_CARS],
         }
     }
 
@@ -334,6 +350,187 @@ impl SimWorld {
         Ok(())
     }
 
+    pub fn last_step_events(&self) -> &[CarStepEvents; NUM_CARS] {
+        &self.last_step_events
+    }
+
+    pub fn set_car_effective_style_vec(
+        &mut self,
+        car_idx: usize,
+        style: [f32; 5],
+    ) -> SimResult<()> {
+        let car = self
+            .cars
+            .get_mut(car_idx)
+            .ok_or(SimError::InvalidCarIndex(car_idx))?;
+        let clamped: [f32; 5] = std::array::from_fn(|i| {
+            if style[i].is_finite() {
+                style[i].clamp(0.0, 1.0)
+            } else {
+                0.5
+            }
+        });
+        car.base_style_vec = clamped;
+        car.effective_style_vec = clamped;
+        Ok(())
+    }
+
+    pub fn set_car_dnf(&mut self, car_idx: usize, dnf: bool) -> SimResult<()> {
+        let car = self
+            .cars
+            .get_mut(car_idx)
+            .ok_or(SimError::InvalidCarIndex(car_idx))?;
+        car.dnf = dnf;
+        if dnf {
+            car.vehicle.vel = [0.0, 0.0];
+            car.vehicle.speed_mps = 0.0;
+            car.vehicle.yaw_rate = 0.0;
+            car.in_pit = false;
+            car.blue_flag_active = false;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn reset_car_on_track(
+        &mut self,
+        car_idx: usize,
+        s_m: f32,
+        lateral_offset_m: f32,
+        speed_mps: f32,
+        compound: TyreCompound,
+        initial_wear: f32,
+        initial_temp_c: f32,
+        fuel_kg: f32,
+    ) -> SimResult<()> {
+        let car = self
+            .cars
+            .get_mut(car_idx)
+            .ok_or(SimError::InvalidCarIndex(car_idx))?;
+        let s = self.track.wrap_s(s_m);
+        let sample = self.track.sample_at_s(s);
+        let lat = lateral_offset_m.clamp(-(sample.width_left - 1.2), sample.width_right - 1.2);
+        let pos = [
+            sample.pos[0] + sample.normal[0] * lat,
+            sample.pos[1] + sample.normal[1] * lat,
+        ];
+        let yaw = sample.tangent[1].atan2(sample.tangent[0]);
+        let mut vehicle = VehicleState::new(pos, yaw, compound, fuel_kg);
+        let spd = if speed_mps.is_finite() {
+            speed_mps.clamp(0.0, 105.0)
+        } else {
+            0.0
+        };
+        vehicle.vel = [sample.tangent[0] * spd, sample.tangent[1] * spd];
+        vehicle.speed_mps = spd;
+        vehicle.tyres.wear = if initial_wear.is_finite() {
+            initial_wear.clamp(0.0, 0.99)
+        } else {
+            0.0
+        };
+        vehicle.tyres.temp_c = if initial_temp_c.is_finite() {
+            initial_temp_c.clamp(
+                crate::tyres::MIN_TYRE_TEMP_C,
+                crate::tyres::MAX_TYRE_TEMP_C,
+            )
+        } else {
+            compound.optimal_temp_midpoint_c()
+        };
+        car.vehicle = vehicle;
+        car.projection = self.track.project_point_with_wetness(
+            pos[0],
+            pos[1],
+            Some(s),
+            self.weather.track_wetness,
+        );
+        car.lap = 1;
+        car.crossed_start_line = s <= 0.5 * self.track.total_length;
+        car.sector = self.track.sector_at_s(s);
+        car.sectors_visited_mask = match car.sector {
+            1 => 0b001,
+            2 => 0b011,
+            _ => 0b111,
+        };
+        car.total_distance_m = if car.crossed_start_line {
+            s
+        } else {
+            -(self.track.total_length - s)
+        };
+        car.track_limits_warnings = 0;
+        car.penalty_sec = 0.0;
+        car.was_all_four_off = false;
+        car.drs_qualified_zone = None;
+        car.in_pit = false;
+        car.blue_flag_active = false;
+        car.dnf = false;
+        self.last_step_events[car_idx] = CarStepEvents::default();
+        Ok(())
+    }
+
+    /// Runs pure Rust zero-allocation neural inference for all 20 cars, steps physics,
+    /// and optionally executes `RaceEngineer` decisions.
+    pub fn step_ai(
+        &mut self,
+        policy: &DriverPolicy,
+        scratch: &mut DriverScratch,
+        mut engineer: Option<&mut RaceEngineer>,
+        _surrogate: Option<&SurrogateModel>,
+        _surrogate_scratch: Option<&mut SurrogateScratch>,
+    ) -> TelemetryFrame {
+        let obs = self.observe_all();
+        let mut actions = [CarAction::default(); NUM_CARS];
+        for i in 0..NUM_CARS {
+            if !self.cars[i].dnf {
+                actions[i] = policy.infer(&obs[i], scratch);
+            }
+        }
+        let frame = self.step(&actions);
+
+        if let Some(eng) = engineer.as_deref_mut() {
+            for i in 0..NUM_CARS {
+                if self.cars[i].dnf || !eng.should_evaluate(&frame, i) {
+                    continue;
+                }
+                match eng.evaluate_car(&frame, i) {
+                    EngineerDecision::Hold => {}
+                    EngineerDecision::AdjustDirective(dir) => {
+                        let keep_auto =
+                            matches!(self.cars[i].tactical_directive, TacticalDirective::Auto);
+                        if !keep_auto {
+                            self.cars[i].tactical_directive = dir;
+                        }
+                        if !matches!(dir, TacticalDirective::Auto) {
+                            self.cars[i].effective_style_vec =
+                                compute_effective_style_vec(self.cars[i].base_style_vec, dir, None);
+                        }
+                    }
+                    EngineerDecision::BoxThisLap {
+                        target_tyre,
+                        outlap_directive,
+                    } => {
+                        self.cars[i].vehicle.tyres.compound = target_tyre;
+                        self.cars[i].vehicle.tyres.wear = 0.0;
+                        self.cars[i].vehicle.tyres.temp_c =
+                            target_tyre.optimal_temp_midpoint_c() - 10.0;
+                        self.cars[i].pit_stops = self.cars[i].pit_stops.saturating_add(1);
+                        let keep_auto =
+                            matches!(self.cars[i].tactical_directive, TacticalDirective::Auto);
+                        if !keep_auto {
+                            self.cars[i].tactical_directive = outlap_directive;
+                        }
+                        self.cars[i].effective_style_vec = compute_effective_style_vec(
+                            self.cars[i].base_style_vec,
+                            outlap_directive,
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+
+        frame
+    }
+
     pub fn set_car_compound(&mut self, car_idx: usize, compound: TyreCompound) -> SimResult<()> {
         let car = self
             .cars
@@ -349,6 +546,7 @@ impl SimWorld {
         let sanitized: [CarAction; NUM_CARS] = std::array::from_fn(|i| actions[i].sanitized());
         let prev_s: [f32; NUM_CARS] = std::array::from_fn(|i| self.cars[i].projection.s);
         let mut any_substep_all_four_off = [false; NUM_CARS];
+        self.last_step_events = [CarStepEvents::default(); NUM_CARS];
 
         for _ in 0..SUBSTEPS {
             let wetness = self.weather.track_wetness;
@@ -362,7 +560,7 @@ impl SimWorld {
                     continue;
                 }
                 let surface = car.projection.surface_zone;
-                car.vehicle.step_substep(
+                let metrics = car.vehicle.step_substep(
                     sanitized[i],
                     SUBSTEP_DT,
                     surface,
@@ -371,6 +569,9 @@ impl SimWorld {
                     air_temp,
                     track_temp,
                 );
+                if metrics.lockup_intensity > self.last_step_events[i].max_lockup {
+                    self.last_step_events[i].max_lockup = metrics.lockup_intensity;
+                }
             }
 
             self.resolve_car_collisions();
@@ -447,7 +648,13 @@ impl SimWorld {
             .cars
             .get(car_idx)
             .ok_or(SimError::InvalidCarIndex(car_idx))?;
-        let rivals_pos: [[f32; 2]; NUM_CARS] = std::array::from_fn(|i| self.cars[i].vehicle.pos);
+        let rivals_pos: [[f32; 2]; NUM_CARS] = std::array::from_fn(|i| {
+            if self.cars[i].dnf {
+                [1.0e9, 1.0e9]
+            } else {
+                self.cars[i].vehicle.pos
+            }
+        });
         Ok(extract_observation(
             &self.track,
             car_idx,
@@ -468,7 +675,13 @@ impl SimWorld {
     }
 
     pub fn observe_all(&self) -> [CarObservation; NUM_CARS] {
-        let rivals_pos: [[f32; 2]; NUM_CARS] = std::array::from_fn(|i| self.cars[i].vehicle.pos);
+        let rivals_pos: [[f32; 2]; NUM_CARS] = std::array::from_fn(|i| {
+            if self.cars[i].dnf {
+                [1.0e9, 1.0e9]
+            } else {
+                self.cars[i].vehicle.pos
+            }
+        });
         std::array::from_fn(|i| {
             let car = &self.cars[i];
             extract_observation(
@@ -684,6 +897,19 @@ impl SimWorld {
                     }
 
                     let impact_speed = -vn;
+                    let is_teammate = self.cars[i].teammate_car_id == j;
+                    self.last_step_events[i].car_hit = true;
+                    self.last_step_events[j].car_hit = true;
+                    if is_teammate {
+                        self.last_step_events[i].hit_teammate = true;
+                        self.last_step_events[j].hit_teammate = true;
+                    }
+                    if impact_speed > self.last_step_events[i].car_impact_rel_speed {
+                        self.last_step_events[i].car_impact_rel_speed = impact_speed;
+                    }
+                    if impact_speed > self.last_step_events[j].car_impact_rel_speed {
+                        self.last_step_events[j].car_impact_rel_speed = impact_speed;
+                    }
                     if impact_speed > 6.0 {
                         self.cars[i].vehicle.damage_flags |= if hit_front_i {
                             DAMAGE_FRONT_WING
@@ -718,6 +944,9 @@ impl SimWorld {
         const MAX_SPEED_MPS: f32 = 130.0;
 
         for (i, car) in self.cars.iter_mut().enumerate() {
+            if car.dnf {
+                continue;
+            }
             let mut proj = self.track.project_point_with_wetness(
                 car.vehicle.pos[0],
                 car.vehicle.pos[1],
@@ -751,6 +980,10 @@ impl SimWorld {
                 let vn = car.vehicle.vel[0] * inward_n[0] + car.vehicle.vel[1] * inward_n[1];
                 if vn < 0.0 {
                     let impact_speed = -vn;
+                    self.last_step_events[i].wall_hit = true;
+                    if impact_speed > self.last_step_events[i].wall_impact_speed {
+                        self.last_step_events[i].wall_impact_speed = impact_speed;
+                    }
                     let dv = -(1.0 + restitution) * vn;
                     car.vehicle.vel[0] += inward_n[0] * dv;
                     car.vehicle.vel[1] += inward_n[1] * dv;
@@ -819,6 +1052,9 @@ impl SimWorld {
         let half_len = 0.5 * len;
 
         for (i, car) in self.cars.iter_mut().enumerate() {
+            if car.dnf {
+                continue;
+            }
             let ds_raw = car.projection.s - prev_s[i];
             let ds = if ds_raw < -half_len {
                 ds_raw + len
@@ -828,6 +1064,7 @@ impl SimWorld {
                 ds_raw
             };
             car.total_distance_m += ds;
+            self.last_step_events[i].delta_s_m = ds;
 
             let new_sector = self.track.sector_at_s(car.projection.s);
             let wrapped_forward =
@@ -841,6 +1078,7 @@ impl SimWorld {
                     car.crossed_start_line = true;
                 } else if car.sectors_visited_mask == 0b111 {
                     car.lap += 1;
+                    self.last_step_events[i].completed_lap = true;
                 }
                 car.sectors_visited_mask = 0b001;
             } else if wrapped_backward {
@@ -857,6 +1095,7 @@ impl SimWorld {
             let all_four_off = any_substep_all_four_off[i];
             if all_four_off && !car.was_all_four_off {
                 car.track_limits_warnings = car.track_limits_warnings.saturating_add(1);
+                self.last_step_events[i].new_track_limit_warning = true;
                 if car.track_limits_warnings >= 4 {
                     car.penalty_sec += 5.0;
                 }

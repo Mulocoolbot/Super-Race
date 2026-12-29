@@ -5,6 +5,7 @@ target/
 
 # Python & ML
 .venv/
+ml/.venv/
 venv/
 __pycache__/
 *.py[cod]
@@ -16,12 +17,19 @@ __pycache__/
 *.onnx
 *.safetensors
 *.bin
+*.zip
+*.pkl
+*.whl
 wandb/
 mlruns/
 runs/
 tensorboard/
 ml/checkpoints/
 ml/datasets/raw/
+
+# Exported lightweight runtime ML weights (explicitly tracked)
+!assets/models/
+!assets/models/*.json
 
 # Blender & Visual QA
 *.blend1

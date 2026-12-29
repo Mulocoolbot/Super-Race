@@ -17,6 +17,18 @@ const PIT_BOX_MAX_DIST_FROM_LANE_M: f32 = 6.0;
 const MAX_GRID_SLOTS: usize = 255;
 const MAX_PIT_BOXES: usize = 128;
 
+fn default_pit_loss_sec() -> f32 {
+    22.0
+}
+
+fn default_wear_severity() -> f32 {
+    0.50
+}
+
+fn default_overtaking_difficulty() -> f32 {
+    0.50
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ControlPoint {
     pub x: f32,
@@ -87,6 +99,12 @@ pub struct GravelTrapSegment {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackData {
     pub name: String,
+    #[serde(default = "default_pit_loss_sec")]
+    pub pit_loss_sec: f32,
+    #[serde(default = "default_wear_severity")]
+    pub wear_severity: f32,
+    #[serde(default = "default_overtaking_difficulty")]
+    pub overtaking_difficulty: f32,
     #[serde(default)]
     pub climate_profile: ClimateProfile,
     pub control_points: Vec<ControlPoint>,
@@ -128,6 +146,9 @@ pub struct TrackProjection {
 #[derive(Debug, Clone)]
 pub struct Track {
     pub name: String,
+    pub pit_loss_sec: f32,
+    pub wear_severity: f32,
+    pub overtaking_difficulty: f32,
     pub climate_profile: ClimateProfile,
     pub total_length: f32,
     pub sector_splits_m: [f32; 2],
@@ -149,6 +170,26 @@ impl Track {
             ));
         }
         data.climate_profile.validate_and_normalize()?;
+        if !data.pit_loss_sec.is_finite() || !(5.0..=60.0).contains(&data.pit_loss_sec) {
+            return Err(SimError::InvalidTrack(format!(
+                "pit_loss_sec {} must be finite in 5.0..=60.0",
+                data.pit_loss_sec
+            )));
+        }
+        if !data.wear_severity.is_finite() || !(0.0..=1.0).contains(&data.wear_severity) {
+            return Err(SimError::InvalidTrack(format!(
+                "wear_severity {} must be finite in 0.0..=1.0",
+                data.wear_severity
+            )));
+        }
+        if !data.overtaking_difficulty.is_finite()
+            || !(0.0..=1.0).contains(&data.overtaking_difficulty)
+        {
+            return Err(SimError::InvalidTrack(format!(
+                "overtaking_difficulty {} must be finite in 0.0..=1.0",
+                data.overtaking_difficulty
+            )));
+        }
         if data.control_points.len() < 8 {
             return Err(SimError::InvalidTrack(format!(
                 "expected at least 8 control points, got {}",
@@ -281,6 +322,9 @@ impl Track {
 
         Ok(Self {
             name: data.name,
+            pit_loss_sec: data.pit_loss_sec,
+            wear_severity: data.wear_severity,
+            overtaking_difficulty: data.overtaking_difficulty,
             climate_profile: data.climate_profile,
             total_length,
             sector_splits_m: data.sector_splits_m,
@@ -516,6 +560,9 @@ impl Track {
 
         let data = TrackData {
             name: self.name.clone(),
+            pit_loss_sec: self.pit_loss_sec,
+            wear_severity: self.wear_severity,
+            overtaking_difficulty: self.overtaking_difficulty,
             climate_profile: self.climate_profile,
             control_points,
             sector_splits_m: self.sector_splits_m,

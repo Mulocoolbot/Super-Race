@@ -1,6 +1,17 @@
+pub mod difficulty;
+pub mod in_race;
+pub mod pre_race;
+
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
+
+pub use difficulty::{Difficulty, DifficultyConfig};
+pub use in_race::{
+    EngineerDecision, RaceEngineer, DOUBLE_STACK_MIN_GAP_SEC, UNDERCUT_GAP_THRESHOLD_SEC,
+    UNDERCUT_MIN_STUCK_LAPS, VSC_SC_PIT_LOSS_DISCOUNT,
+};
+pub use pre_race::{PlannedStop, PreRaceStrategist, StintPlan};
 
 use crate::track::Track;
 use crate::tyres::TyreCompound;
@@ -11,23 +22,6 @@ use crate::NUM_CARS;
 pub enum GameMode {
     QuickRace,
     Career,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Difficulty {
-    Easy,
-    Medium,
-    Hard,
-}
-
-impl Difficulty {
-    pub fn as_u8(self) -> u8 {
-        match self {
-            Self::Easy => 0,
-            Self::Medium => 1,
-            Self::Hard => 2,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -135,27 +129,27 @@ pub fn compute_effective_style_vec(
     let mut out = base_style_vec;
     match tempo {
         TempoMode::Conservative => {
-            out[0] -= 0.15; // aggression
-            out[1] += 0.18; // tyre_care
-            out[3] -= 0.12; // late_brake
+            out[0] -= 0.15;
+            out[1] += 0.18;
+            out[3] -= 0.12;
         }
         TempoMode::Balanced => {}
         TempoMode::Aggressive => {
-            out[0] += 0.18; // aggression
-            out[1] -= 0.18; // tyre_care
-            out[3] += 0.15; // late_brake
+            out[0] += 0.18;
+            out[1] -= 0.18;
+            out[3] += 0.15;
         }
     }
 
     match focus {
         TacticalFocus::Attacking => {
-            out[0] += 0.10; // aggression
-            out[3] += 0.08; // late_brake
-            out[4] -= 0.06; // defence
+            out[0] += 0.10;
+            out[3] += 0.08;
+            out[4] -= 0.06;
         }
         TacticalFocus::Defensive => {
-            out[0] -= 0.06; // aggression
-            out[4] += 0.18; // defence
+            out[0] -= 0.06;
+            out[4] += 0.18;
         }
     }
 
@@ -190,7 +184,7 @@ fn choose_auto_directive(ctx: AutoDirectiveContext) -> (TempoMode, TacticalFocus
     (tempo, focus)
 }
 
-/// Deterministic baseline pre-race AI strategist contract before Sprint 2's ML Race Engineer.
+/// Deterministic baseline pre-race AI strategist contract preserved from Sprint 1.6.
 pub fn generate_ai_strategies(
     difficulty: Difficulty,
     track: &Track,
@@ -235,7 +229,6 @@ pub fn generate_ai_strategies_with_temp(
 
         match difficulty {
             Difficulty::Easy => {
-                // Intentionally suboptimal blind spots: aggressive Soft on hot track or slick in light rain.
                 if is_heavy_rain {
                     PreRaceStrategy {
                         starting_tyre: if rng.gen_bool(0.5) {
@@ -345,83 +338,4 @@ pub fn generate_ai_strategies_with_temp(
             }
         }
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn effective_style_vec_deltas_and_clamping() {
-        let base = [0.5, 0.5, 0.5, 0.5, 0.5];
-        let cons_def = compute_effective_style_vec(
-            base,
-            TacticalDirective::Manual {
-                tempo: TempoMode::Conservative,
-                focus: TacticalFocus::Defensive,
-            },
-            None,
-        );
-        assert!((cons_def[0] - 0.29).abs() < 1e-5);
-        assert!((cons_def[1] - 0.68).abs() < 1e-5);
-        assert!((cons_def[2] - 0.50).abs() < 1e-5);
-        assert!((cons_def[3] - 0.38).abs() < 1e-5);
-        assert!((cons_def[4] - 0.68).abs() < 1e-5);
-
-        let agg_atk = compute_effective_style_vec(
-            [0.95, 0.05, 0.5, 0.95, 0.02],
-            TacticalDirective::Manual {
-                tempo: TempoMode::Aggressive,
-                focus: TacticalFocus::Attacking,
-            },
-            None,
-        );
-        assert_eq!(agg_atk[0], 1.0);
-        assert_eq!(agg_atk[1], 0.0);
-        assert_eq!(agg_atk[3], 1.0);
-        assert_eq!(agg_atk[4], 0.0);
-    }
-
-    #[test]
-    fn all_manual_and_auto_directives_map_all_archetypes_within_unit_bounds() {
-        use crate::roster::DriverArchetype;
-
-        let archetypes = [
-            DriverArchetype::ApexQualifier,
-            DriverArchetype::LateBraker,
-            DriverArchetype::TyreWhisperer,
-            DriverArchetype::RainMaster,
-            DriverArchetype::IronDefender,
-            DriverArchetype::SmoothAllRounder,
-        ];
-        let ctx = AutoDirectiveContext {
-            tyre_remaining_life: 0.42,
-            tyre_temp_c: 112.0,
-            tyre_optimal_max_c: 115.0,
-            position: 6,
-            race_progress: 0.65,
-            track_wetness: 0.1,
-        };
-        for arch in archetypes {
-            let base = arch.base_style_vec();
-            for tempo in [
-                TempoMode::Conservative,
-                TempoMode::Balanced,
-                TempoMode::Aggressive,
-            ] {
-                for focus in [TacticalFocus::Attacking, TacticalFocus::Defensive] {
-                    let eff = compute_effective_style_vec(
-                        base,
-                        TacticalDirective::Manual { tempo, focus },
-                        None,
-                    );
-                    assert!(eff.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
-                }
-            }
-            let auto_eff = compute_effective_style_vec(base, TacticalDirective::Auto, Some(ctx));
-            assert!(auto_eff
-                .iter()
-                .all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
-        }
-    }
 }

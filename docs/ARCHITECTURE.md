@@ -8,7 +8,7 @@ Super Race menggunakan arsitektur monorepo Rust + Python dengan pemisahan ketat 
 
 | Direktori | Peran Utama | Stack / Tooling |
 | --- | --- | --- |
-| `crates/sim-core` | Mesin simulasi headless murni: fisika F1, geometri & zona lintasan, 5 kompon ban, cuaca dinamis, Race Control, ekstraktor observasi relatif, dan inferensi forward-pass neural network. | Rust murni (`serde`, `rand_chacha`, matematika vektor ringan; nol Bevy/`wgpu`). |
+| `crates/sim-core` | Mesin simulasi headless murni: fisika F1, geometri & zona lintasan, 5 kompon ban, cuaca dinamis, Race Control, ekstraktor observasi relatif, `ai/` (inferensi zero-alloc + reward 3 tahap), dan `strategy/` (`DifficultyConfig`, `PreRaceStrategist`, `RaceEngineer`). | Rust murni (`serde`, `rand_chacha`, `sha2`, `thiserror`; nol Bevy/`wgpu`/PyO3). |
 | `crates/py-bridge` | Binding Python dengan fisika 100% identik dengan `sim-core` untuk pelatihan Gymnasium RL dan evaluasi offline. | Rust + `pyo3` + `maturin`. |
 | `crates/super-race-client` | Aplikasi desktop macOS native: rendering 3D PBR Trackmania, breakable visual destruction, TV Director runtime, HUD telemetri F1, audio worker. | Rust + Bevy ECS + Avian3D/Rapier3D + audio playback thread. |
 | `ml/` | Pelatihan PPO/SAC, Race Engineer AI, TV Director offline RL, fine-tuning LoRA SLM 0.5B–1.5B, Hype Classifier, dan ekspor Piper/Kokoro ONNX TTS. | Python, Gymnasium, PyTorch, Stable-Baselines3, ONNX Runtime. |
@@ -192,6 +192,7 @@ Struktur runtime yang diharapkan di bawah root `assets/`:
 | `assets/tracks/<track_id>/` | File geometri `.glb`, definisi centerline/sektor/surface zone, dan metadata kamera statis. |
 | `assets/vehicles/` | Mesh `.glb` mobil F1 modular breakable (budget LOD0 **20.000–30.000 tris/mobil**), **10 tekstur livery tim** (dipadukan dengan nomor mobil & warna T-Cam Hitam/Kuning Stabilo), Safety Car, dan driver hybrid rig. |
 | `assets/props/` | Starting lights, LED marshal, kerb/barrier modular, papan jarak pengereman, podium, piala, dan penonton instanced. |
-| `assets/models/rl/` | Bobot inferensi ringan berbasis *policy sharing* (4–6 arketipe kepribadian atau vektor parameter gaya balap) untuk 20 pembalap F1 (format biner ringkas terbaca langsung oleh Rust murni). |
+| `assets/models/` | Bobot inferensi ringan hasil pelatihan `ml/` (`driver_policy.json` untuk 20 pembalap F1 RL *policy sharing* `[31->128->128->4]` `Tanh` dan `surrogate_model.json` `[14->64->64->3]` `ReLU` dengan verifikasi SHA-256 kanonis, total `< 500 KB`). |
+| `assets/models/rl/` | Direktori cadangan arsip/varian model RL multi-sirkuit bila diperluas pada sprint berikutnya. |
 | `assets/models/director/` | Bobot model AI TV Director dan konfigurasi anti-jitter. |
 | `assets/models/commentary/` | Bobot SLM 0.5B–1.5B LoRA terkuantisasi, Hype Classifier, dan suara Piper/Kokoro ONNX TTS. |
