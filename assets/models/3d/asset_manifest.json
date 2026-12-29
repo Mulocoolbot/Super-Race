@@ -1,0 +1,795 @@
+{
+  "schema_version": 1,
+  "blender_version": "4.5.18",
+  "models": {
+    "track_monza.glb": {
+      "file": "models/3d/track_monza.glb",
+      "bytes": 2428976,
+      "sha256": "cf2ef7794c8f908a57e0080e551e35d1a234e99188d6fe43ee1449fcdd235b0f",
+      "triangles": 42474,
+      "node_count": 54,
+      "nodes": [
+        "CAM_Trackside_01",
+        "CAM_Trackside_02",
+        "CAM_Trackside_03",
+        "CAM_Trackside_04",
+        "CAM_Trackside_05",
+        "CAM_Trackside_06",
+        "CAM_Trackside_07",
+        "CAM_Trackside_08",
+        "CAM_Trackside_09",
+        "CAM_Trackside_10",
+        "CAM_Trackside_11",
+        "CAM_Trackside_12",
+        "CAM_Trackside_13",
+        "CAM_Trackside_14",
+        "CAM_Trackside_15",
+        "CAM_Trackside_16",
+        "CAM_Trackside_17",
+        "CAM_Trackside_18",
+        "CAM_Trackside_19",
+        "COLLIDER_Barrier",
+        "COLLIDER_Barrier_Left",
+        "COLLIDER_Barrier_Right",
+        "SECTOR_000",
+        "SECTOR_001",
+        "SECTOR_002",
+        "SECTOR_003",
+        "SECTOR_004",
+        "SECTOR_005",
+        "SECTOR_006",
+        "SECTOR_007",
+        "SECTOR_008",
+        "SECTOR_009",
+        "SECTOR_010",
+        "SECTOR_011",
+        "SECTOR_012",
+        "SECTOR_013",
+        "SECTOR_014",
+        "SECTOR_015",
+        "SECTOR_016",
+        "SECTOR_017",
+        "SECTOR_018",
+        "SECTOR_019",
+        "SECTOR_020",
+        "SECTOR_021",
+        "SECTOR_022",
+        "SECTOR_023",
+        "SECTOR_024",
+        "SECTOR_025",
+        "SECTOR_026",
+        "SECTOR_027",
+        "SECTOR_028",
+        "TRACK_Grass_Apron",
+        "TRACK_Gravel_Traps",
+        "TRACK_Kerbs"
+      ],
+      "sectors": [
+        {
+          "name": "SECTOR_000",
+          "sector_id": 0,
+          "s_start": 0.0,
+          "s_end": 200.034,
+          "aabb_min": [
+            -6.8,
+            0.0,
+            -200.034
+          ],
+          "aabb_max": [
+            6.8,
+            0.525,
+            -0.0
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_001",
+          "sector_id": 1,
+          "s_start": 200.034,
+          "s_end": 400.068,
+          "aabb_min": [
+            -6.8,
+            0.525,
+            -400.071
+          ],
+          "aabb_max": [
+            6.8,
+            1.006,
+            -200.034
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_002",
+          "sector_id": 2,
+          "s_start": 400.068,
+          "s_end": 600.102,
+          "aabb_min": [
+            -7.436,
+            1.006,
+            -600.606
+          ],
+          "aabb_max": [
+            6.793,
+            1.219,
+            -400.065
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_003",
+          "sector_id": 3,
+          "s_start": 600.102,
+          "s_end": 800.136,
+          "aabb_min": [
+            -7.058,
+            0.507,
+            -784.765
+          ],
+          "aabb_max": [
+            64.88,
+            1.212,
+            -599.536
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_004",
+          "sector_id": 4,
+          "s_start": 800.136,
+          "s_end": 1000.17,
+          "aabb_min": [
+            51.618,
+            0.193,
+            -974.924
+          ],
+          "aabb_max": [
+            129.66,
+            0.507,
+            -781.864
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_005",
+          "sector_id": 5,
+          "s_start": 1000.17,
+          "s_end": 1200.204,
+          "aabb_min": [
+            117.282,
+            0.374,
+            -1134.978
+          ],
+          "aabb_max": [
+            248.901,
+            1.499,
+            -968.383
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_006",
+          "sector_id": 6,
+          "s_start": 1200.204,
+          "s_end": 1400.238,
+          "aabb_min": [
+            239.286,
+            1.499,
+            -1263.315
+          ],
+          "aabb_max": [
+            401.597,
+            2.919,
+            -1125.204
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_007",
+          "sector_id": 7,
+          "s_start": 1400.238,
+          "s_end": 1600.272,
+          "aabb_min": [
+            393.565,
+            2.919,
+            -1382.62
+          ],
+          "aabb_max": [
+            561.988,
+            4.72,
+            -1252.809
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_008",
+          "sector_id": 8,
+          "s_start": 1600.272,
+          "s_end": 1800.306,
+          "aabb_min": [
+            554.229,
+            4.72,
+            -1501.219
+          ],
+          "aabb_max": [
+            722.645,
+            6.378,
+            -1372.19
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_009",
+          "sector_id": 9,
+          "s_start": 1800.306,
+          "s_end": 2000.34,
+          "aabb_min": [
+            713.773,
+            6.378,
+            -1573.931
+          ],
+          "aabb_max": [
+            885.435,
+            7.879,
+            -1493.05
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_010",
+          "sector_id": 10,
+          "s_start": 2000.34,
+          "s_end": 2200.374,
+          "aabb_min": [
+            882.652,
+            7.879,
+            -1566.454
+          ],
+          "aabb_max": [
+            1018.175,
+            9.849,
+            -1424.583
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_011",
+          "sector_id": 11,
+          "s_start": 2200.374,
+          "s_end": 2400.408,
+          "aabb_min": [
+            937.947,
+            9.849,
+            -1425.14
+          ],
+          "aabb_max": [
+            1018.275,
+            11.386,
+            -1238.191
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_012",
+          "sector_id": 12,
+          "s_start": 2400.408,
+          "s_end": 2600.442,
+          "aabb_min": [
+            751.837,
+            10.915,
+            -1248.662
+          ],
+          "aabb_max": [
+            944.955,
+            11.8,
+            -1168.443
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_013",
+          "sector_id": 13,
+          "s_start": 2600.442,
+          "s_end": 2800.476,
+          "aabb_min": [
+            604.594,
+            8.794,
+            -1179.584
+          ],
+          "aabb_max": [
+            758.916,
+            10.915,
+            -1034.147
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_014",
+          "sector_id": 14,
+          "s_start": 2800.476,
+          "s_end": 3000.51,
+          "aabb_min": [
+            493.359,
+            6.462,
+            -1042.273
+          ],
+          "aabb_max": [
+            614.996,
+            8.794,
+            -868.647
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_015",
+          "sector_id": 15,
+          "s_start": 3000.51,
+          "s_end": 3200.544,
+          "aabb_min": [
+            413.566,
+            4.605,
+            -874.98
+          ],
+          "aabb_max": [
+            504.94,
+            6.462,
+            -685.989
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_016",
+          "sector_id": 16,
+          "s_start": 3200.544,
+          "s_end": 3400.579,
+          "aabb_min": [
+            390.543,
+            3.446,
+            -690.937
+          ],
+          "aabb_max": [
+            425.721,
+            4.605,
+            -493.742
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_017",
+          "sector_id": 17,
+          "s_start": 3400.579,
+          "s_end": 3600.613,
+          "aabb_min": [
+            375.247,
+            2.537,
+            -499.009
+          ],
+          "aabb_max": [
+            412.465,
+            3.446,
+            -302.151
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_018",
+          "sector_id": 18,
+          "s_start": 3600.613,
+          "s_end": 3800.647,
+          "aabb_min": [
+            397.623,
+            1.752,
+            -306.83
+          ],
+          "aabb_max": [
+            437.459,
+            2.537,
+            -106.493
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_019",
+          "sector_id": 19,
+          "s_start": 3800.647,
+          "s_end": 4000.681,
+          "aabb_min": [
+            423.886,
+            1.105,
+            -107.343
+          ],
+          "aabb_max": [
+            442.981,
+            1.752,
+            93.076
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_020",
+          "sector_id": 20,
+          "s_start": 4000.681,
+          "s_end": 4200.715,
+          "aabb_min": [
+            428.762,
+            0.618,
+            92.963
+          ],
+          "aabb_max": [
+            443.154,
+            1.105,
+            293.081
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_021",
+          "sector_id": 21,
+          "s_start": 4200.715,
+          "s_end": 4400.749,
+          "aabb_min": [
+            424.695,
+            0.321,
+            293.022
+          ],
+          "aabb_max": [
+            442.362,
+            0.618,
+            493.251
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_022",
+          "sector_id": 22,
+          "s_start": 4400.749,
+          "s_end": 4600.783,
+          "aabb_min": [
+            389.972,
+            0.122,
+            492.809
+          ],
+          "aabb_max": [
+            438.288,
+            0.321,
+            691.589
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_023",
+          "sector_id": 23,
+          "s_start": 4600.783,
+          "s_end": 4800.817,
+          "aabb_min": [
+            261.505,
+            -0.007,
+            686.337
+          ],
+          "aabb_max": [
+            403.176,
+            0.122,
+            836.963
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_024",
+          "sector_id": 24,
+          "s_start": 4800.817,
+          "s_end": 5000.851,
+          "aabb_min": [
+            78.252,
+            -0.006,
+            771.532
+          ],
+          "aabb_max": [
+            266.208,
+            0.0,
+            846.185
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_025",
+          "sector_id": 25,
+          "s_start": 5000.851,
+          "s_end": 5200.885,
+          "aabb_min": [
+            6.72,
+            0.0,
+            590.444
+          ],
+          "aabb_max": [
+            89.352,
+            0.0,
+            780.5
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_026",
+          "sector_id": 26,
+          "s_start": 5200.885,
+          "s_end": 5400.919,
+          "aabb_min": [
+            -6.52,
+            0.0,
+            391.913
+          ],
+          "aabb_max": [
+            20.263,
+            0.0,
+            592.447
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_027",
+          "sector_id": 27,
+          "s_start": 5400.919,
+          "s_end": 5600.953,
+          "aabb_min": [
+            -7.495,
+            0.0,
+            192.016
+          ],
+          "aabb_max": [
+            7.077,
+            0.0,
+            392.199
+          ],
+          "triangles": 800
+        },
+        {
+          "name": "SECTOR_028",
+          "sector_id": 28,
+          "s_start": 5600.953,
+          "s_end": 0.0,
+          "aabb_min": [
+            -6.814,
+            -0.037,
+            -0.0
+          ],
+          "aabb_max": [
+            6.8,
+            0.0,
+            192.05
+          ],
+          "triangles": 768
+        }
+      ]
+    },
+    "car_f1_modular.glb": {
+      "file": "models/3d/car_f1_modular.glb",
+      "bytes": 122424,
+      "sha256": "ea085a30fb76345c2d071fb59551e09f1a42c10ca650503ac1e65fb42274919f",
+      "triangles": 2282,
+      "node_count": 39,
+      "nodes": [
+        "ANCHOR_Helmet",
+        "ANCHOR_Nose",
+        "ANCHOR_TCam",
+        "BRAKE_DISC_FL",
+        "BRAKE_DISC_FR",
+        "BRAKE_DISC_RL",
+        "BRAKE_DISC_RR",
+        "BREAKABLE_Wing_Front",
+        "BREAKABLE_Wing_Rear",
+        "CHASSIS_Monocoque",
+        "CONTACT_SHADOW_Quad",
+        "DRS_Flap",
+        "HALO_CenterPillar",
+        "LOD0_Root",
+        "LOD1_Root",
+        "LOD1_Root_Chassis",
+        "LOD1_Root_Wheels",
+        "LOD2_Root",
+        "LOD2_Root_Chassis",
+        "LOD2_Root_Wheels",
+        "PART_FloorEdge_L",
+        "PART_FloorEdge_R",
+        "PART_FrontWing_Endplate_L",
+        "PART_FrontWing_Endplate_R",
+        "PART_FrontWing_Main",
+        "PART_RearWing_Assembly",
+        "PART_RearWing_DRSFlap",
+        "PART_Sidepod_L",
+        "PART_Sidepod_R",
+        "RAIN_LIGHT_Rear",
+        "TCAM_Housing",
+        "TYRE_Stripe_FL",
+        "TYRE_Stripe_FR",
+        "TYRE_Stripe_RL",
+        "TYRE_Stripe_RR",
+        "WHEEL_FL",
+        "WHEEL_FR",
+        "WHEEL_RL",
+        "WHEEL_RR"
+      ]
+    },
+    "driver_f1.glb": {
+      "file": "models/3d/driver_f1.glb",
+      "bytes": 53700,
+      "sha256": "111b49000a1555cf0acd866104ad19d9d50d6a78ec40ff5b5745fee5437a2856",
+      "triangles": 748,
+      "node_count": 12,
+      "nodes": [
+        "Armature_Podium",
+        "DRIVER_Arms_IK",
+        "DRIVER_Head",
+        "DRIVER_Podium_Body",
+        "DRIVER_Torso_Cockpit",
+        "Icosphere",
+        "Icosphere.001",
+        "MARSHAL_Body",
+        "MARSHAL_Broom",
+        "MARSHAL_HandSocket",
+        "MARSHAL_Rig",
+        "MARSHAL_YellowFlag"
+      ]
+    },
+    "podium_gp.glb": {
+      "file": "models/3d/podium_gp.glb",
+      "bytes": 16780,
+      "sha256": "b26f3d117fe000d466c74464f3edb6d897a3c455211620745807a167ad8be702",
+      "triangles": 132,
+      "node_count": 9,
+      "nodes": [
+        "ANCHOR_Confetti_L",
+        "ANCHOR_Confetti_R",
+        "ANCHOR_Podium_P1",
+        "ANCHOR_Podium_P2",
+        "ANCHOR_Podium_P3",
+        "PODIUM_Accent_Trim",
+        "PODIUM_Stage_Main",
+        "SCREEN_TeamLogo",
+        "SCREEN_WinnerFlag"
+      ]
+    },
+    "trophy_gp.glb": {
+      "file": "models/3d/trophy_gp.glb",
+      "bytes": 33952,
+      "sha256": "d41e00e290bbf4edd9c5ce54de7a200b2765e65c0511f3e7fc0f53b4ff4a83d1",
+      "triangles": 1616,
+      "node_count": 4,
+      "nodes": [
+        "TROPHY_Constructor",
+        "TROPHY_P1_Gold",
+        "TROPHY_P2_Silver",
+        "TROPHY_P3_Bronze"
+      ]
+    },
+    "crowd_pack.glb": {
+      "file": "models/3d/crowd_pack.glb",
+      "bytes": 55040,
+      "sha256": "6767ecdbb516f3d14005aebca7535e8c61eb2264cb6685d54b9f84638e4ff9e2",
+      "triangles": 800,
+      "node_count": 4,
+      "nodes": [
+        "CROWD_Var_01",
+        "CROWD_Var_02",
+        "CROWD_Var_03",
+        "CROWD_Var_04"
+      ]
+    },
+    "props_race_pack.glb": {
+      "file": "models/3d/props_race_pack.glb",
+      "bytes": 34012,
+      "sha256": "b04f4710488e637aef4353f2fa0f30af23fad167d0ca0a69d1d6577b3aadd227",
+      "triangles": 492,
+      "node_count": 22,
+      "nodes": [
+        "GANTRY_Frame",
+        "GANTRY_Start",
+        "LED_Marshal",
+        "LED_Marshal_Sector1",
+        "LED_Marshal_Sector2",
+        "LED_Marshal_Sector3",
+        "LIGHT_Start_01",
+        "LIGHT_Start_02",
+        "LIGHT_Start_03",
+        "LIGHT_Start_04",
+        "LIGHT_Start_05",
+        "LIGHT_Start_1",
+        "LIGHT_Start_2",
+        "LIGHT_Start_3",
+        "LIGHT_Start_4",
+        "LIGHT_Start_5",
+        "PROP_Armco",
+        "PROP_Grandstand",
+        "PROP_Kerb_RedWhite",
+        "PROP_Tecpro",
+        "PROP_Tree_LOD0",
+        "PROP_Tree_LOD1"
+      ]
+    },
+    "pit_and_debris.glb": {
+      "file": "models/3d/pit_and_debris.glb",
+      "bytes": 64396,
+      "sha256": "261a7d360b6208a9d96d6fbf78e86102a7ddb982b35c5b5195af6aa0284ae17e",
+      "triangles": 700,
+      "node_count": 26,
+      "nodes": [
+        "DEBRIS_Shard_01",
+        "DEBRIS_Shard_02",
+        "DEBRIS_Shard_03",
+        "DEBRIS_Shard_04",
+        "DEBRIS_Shard_05",
+        "DEBRIS_WheelTether",
+        "PIT_Box_Floor_0",
+        "PIT_Box_Floor_1",
+        "PIT_Box_Floor_2",
+        "PIT_Box_Floor_3",
+        "PIT_Box_Floor_4",
+        "PIT_Box_Floor_5",
+        "PIT_Box_Floor_6",
+        "PIT_Box_Floor_7",
+        "PIT_Box_Floor_8",
+        "PIT_Box_Floor_9",
+        "PIT_Gantry_0",
+        "PIT_Gantry_1",
+        "PIT_Gantry_2",
+        "PIT_Gantry_3",
+        "PIT_Gantry_4",
+        "PIT_Gantry_5",
+        "PIT_Gantry_6",
+        "PIT_Gantry_7",
+        "PIT_Gantry_8",
+        "PIT_Gantry_9"
+      ]
+    }
+  },
+  "liveries": {
+    "team_0_albedo.png": {
+      "file": "textures/liveries/team_0_albedo.png",
+      "bytes": 5760,
+      "sha256": "e5ff065d77225de40d6fa4997e824c97b7378d7580a52755d73f5b4b941a028b"
+    },
+    "team_1_albedo.png": {
+      "file": "textures/liveries/team_1_albedo.png",
+      "bytes": 6083,
+      "sha256": "013495074d0cc9e10c1d7543a793e8bfae7347a08a494c3f7f8742b656426487"
+    },
+    "team_2_albedo.png": {
+      "file": "textures/liveries/team_2_albedo.png",
+      "bytes": 5760,
+      "sha256": "da881372b976e4d2286e1988dfae7649267420e1ea079423773275e08232ed97"
+    },
+    "team_3_albedo.png": {
+      "file": "textures/liveries/team_3_albedo.png",
+      "bytes": 5758,
+      "sha256": "2db75a3288f9e49b33b196808ee8ba1d125ba6214ef2b5a43097fea3e42d0f1e"
+    },
+    "team_4_albedo.png": {
+      "file": "textures/liveries/team_4_albedo.png",
+      "bytes": 5764,
+      "sha256": "ec0fc5fd8d4839d62422b4bd80038ee14dfbcfae628459cb7c92548d32bba9ec"
+    },
+    "team_5_albedo.png": {
+      "file": "textures/liveries/team_5_albedo.png",
+      "bytes": 5986,
+      "sha256": "36bb3e2f60b186008fd4b4c54ef26dd251a262519728c3052d31bc0a7c442aca"
+    },
+    "team_6_albedo.png": {
+      "file": "textures/liveries/team_6_albedo.png",
+      "bytes": 5760,
+      "sha256": "c5c82714d0d7cd2375d6baf3fbf44520de98ff5db7d1c2d9a9d803589ae4a06c"
+    },
+    "team_7_albedo.png": {
+      "file": "textures/liveries/team_7_albedo.png",
+      "bytes": 5988,
+      "sha256": "0405ab8aba76c82e6843fd69a2a95f1ba007e8a4cc23a9a4fdb53d41de56d5f5"
+    },
+    "team_8_albedo.png": {
+      "file": "textures/liveries/team_8_albedo.png",
+      "bytes": 5762,
+      "sha256": "0696086682a9baa22cbd9801b6a0a592fd45834d00a332f957167a08ae9cc4fe"
+    },
+    "team_9_albedo.png": {
+      "file": "textures/liveries/team_9_albedo.png",
+      "bytes": 5988,
+      "sha256": "23ad412dbce812e097417689eedeb5f1ad8575a7e468df235e0f914b7de921fb"
+    }
+  }
+}

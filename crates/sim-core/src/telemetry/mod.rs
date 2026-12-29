@@ -1,4 +1,13 @@
+pub mod crash;
+
 use serde::{Deserialize, Serialize};
+
+pub use crash::{
+    CrashTelemetrySnapshot, DamageEvent, FixedBuf, HazardKind, ImpactSurface, ImpactTelemetry,
+    MarshalAction, MarshalState, MarshalTask, ModularPartSlot, PartRepairEvent, TrackHazard,
+    MAX_ACTIVE_MARSHALS, MAX_CARS, MAX_DAMAGE_EVENTS_PER_TICK, MAX_REPAIR_EVENTS_PER_TICK,
+    MAX_TRACK_HAZARDS, NO_CAR, NO_HAZARD, NO_MARSHAL, NO_SLOT,
+};
 
 use crate::strategy::{Difficulty, TacticalDirective};
 use crate::track::SurfaceZone;
@@ -158,6 +167,7 @@ pub struct TelemetryFrame {
     pub race_control: RaceControlTelemetry,
     pub cars: [CarTelemetry; NUM_CARS],
     pub pit_boxes: [PitBox; NUM_TEAMS],
+    pub crash: CrashTelemetrySnapshot,
 }
 
 impl TelemetryFrame {

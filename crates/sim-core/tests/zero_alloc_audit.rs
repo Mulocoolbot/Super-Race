@@ -167,4 +167,37 @@ fn audit_sprint15_zero_hot_loop_allocations() {
         sprint2_allocs, 0,
         "SimWorld::step_ai + RaceEngineer allocated {sprint2_allocs} times during 300 ticks"
     );
+
+    // Sprint 3 check: zero heap allocations for step_into / step_ai_into double-buffer path.
+    let mut frame_buf = ai_world.snapshot_telemetry();
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    COUNT_ENABLED.store(true, Ordering::SeqCst);
+    for _ in 0..300 {
+        ai_world.step_into(&actions, &mut frame_buf);
+    }
+    COUNT_ENABLED.store(false, Ordering::SeqCst);
+    let step_into_allocs = ALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(
+        step_into_allocs, 0,
+        "SimWorld::step_into allocated {step_into_allocs} times during 300 ticks"
+    );
+
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    COUNT_ENABLED.store(true, Ordering::SeqCst);
+    for _ in 0..300 {
+        ai_world.step_ai_into(
+            &policy,
+            &mut d_scratch,
+            Some(&mut engineer),
+            Some(&surrogate),
+            Some(&mut s_scratch),
+            &mut frame_buf,
+        );
+    }
+    COUNT_ENABLED.store(false, Ordering::SeqCst);
+    let step_ai_into_allocs = ALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(
+        step_ai_into_allocs, 0,
+        "SimWorld::step_ai_into allocated {step_ai_into_allocs} times during 300 ticks"
+    );
 }

@@ -14,7 +14,11 @@ use crate::strategy::{
     RaceEngineer, SessionConfig, TacticalDirective,
 };
 use crate::telemetry::{
-    CarTelemetry, PitBox, RaceControlTelemetry, SessionPhase, TCamColor, TelemetryFrame, TrackFlag,
+    CarTelemetry, CrashTelemetrySnapshot, DamageEvent, FixedBuf, HazardKind, ImpactSurface,
+    ImpactTelemetry, MarshalAction, MarshalState, MarshalTask, ModularPartSlot, PartRepairEvent,
+    PitBox, RaceControlTelemetry, SessionPhase, TCamColor, TelemetryFrame, TrackFlag, TrackHazard,
+    MAX_ACTIVE_MARSHALS, MAX_DAMAGE_EVENTS_PER_TICK, MAX_REPAIR_EVENTS_PER_TICK, MAX_TRACK_HAZARDS,
+    NO_CAR, NO_HAZARD, NO_MARSHAL, NO_SLOT,
 };
 use crate::track::{Track, TrackProjection};
 use crate::tyres::TyreCompound;
@@ -94,6 +98,13 @@ pub struct SimWorld {
     pit_boxes: [PitBox; NUM_TEAMS],
     drs_detection_times: Vec<[Option<(u16, f64)>; NUM_CARS]>,
     last_step_events: [CarStepEvents; NUM_CARS],
+    crash_impacts: [ImpactTelemetry; NUM_CARS],
+    crash_damage_events: FixedBuf<DamageEvent, MAX_DAMAGE_EVENTS_PER_TICK>,
+    crash_repair_events: FixedBuf<PartRepairEvent, MAX_REPAIR_EVENTS_PER_TICK>,
+    crash_hazards: FixedBuf<TrackHazard, MAX_TRACK_HAZARDS>,
+    crash_marshals: FixedBuf<MarshalTask, MAX_ACTIVE_MARSHALS>,
+    next_damage_event_id: u32,
+    next_hazard_id: u32,
 }
 
 impl SimWorld {
@@ -264,6 +275,13 @@ impl SimWorld {
             pit_boxes,
             drs_detection_times,
             last_step_events: [CarStepEvents::default(); NUM_CARS],
+            crash_impacts: [ImpactTelemetry::default(); NUM_CARS],
+            crash_damage_events: FixedBuf::new_zeroed(),
+            crash_repair_events: FixedBuf::new_zeroed(),
+            crash_hazards: FixedBuf::new_zeroed(),
+            crash_marshals: FixedBuf::new_zeroed(),
+            next_damage_event_id: 1,
+            next_hazard_id: 1,
         }
     }
 
@@ -464,31 +482,68 @@ impl SimWorld {
         Ok(())
     }
 
+    /// Resets transient crash telemetry for a car (e.g. episode reset).
+    pub fn reset_car_crash_state(&mut self, car_idx: usize) {
+        if car_idx < NUM_CARS {
+            self.crash_impacts[car_idx] = ImpactTelemetry::default();
+        }
+    }
+
+    /// Emits a `PartRepairEvent` and restores detached modular parts on the car.
+    pub fn repair_car_parts(&mut self, car_idx: usize, parts_mask: u16) -> SimResult<()> {
+        if car_idx >= NUM_CARS {
+            return Err(SimError::InvalidCarIndex(car_idx));
+        }
+        let repaired = self.crash_impacts[car_idx].detached_parts_mask & parts_mask;
+        if repaired != 0 {
+            self.crash_impacts[car_idx].detached_parts_mask &= !repaired;
+            if (repaired & ModularPartSlot::FrontWingMain.mask_bit()) != 0 {
+                self.crash_impacts[car_idx].blendshapes[0] = 0.0;
+            }
+            if (repaired & ModularPartSlot::SidepodL.mask_bit()) != 0 {
+                self.crash_impacts[car_idx].blendshapes[1] = 0.0;
+            }
+            if (repaired & ModularPartSlot::SidepodR.mask_bit()) != 0 {
+                self.crash_impacts[car_idx].blendshapes[2] = 0.0;
+            }
+            if (repaired & ModularPartSlot::RearWingAssembly.mask_bit()) != 0 {
+                self.crash_impacts[car_idx].blendshapes[3] = 0.0;
+            }
+            self.crash_repair_events.push(PartRepairEvent {
+                repaired_parts_mask: repaired,
+                car_id: car_idx as u8,
+                flags: 0,
+            });
+        }
+        Ok(())
+    }
+
     /// Runs pure Rust zero-allocation neural inference for all 20 cars, steps physics,
-    /// and optionally executes `RaceEngineer` decisions.
-    pub fn step_ai(
+    /// and optionally executes `RaceEngineer` decisions into a caller-owned snapshot buffer.
+    pub fn step_ai_into(
         &mut self,
         policy: &DriverPolicy,
         scratch: &mut DriverScratch,
         engineer: Option<&mut RaceEngineer>,
         _surrogate: Option<&SurrogateModel>,
         _surrogate_scratch: Option<&mut SurrogateScratch>,
-    ) -> TelemetryFrame {
+        out: &mut TelemetryFrame,
+    ) {
         let obs = self.observe_all();
         let mut actions = [CarAction::default(); NUM_CARS];
-        for i in 0..NUM_CARS {
+        for (i, action_slot) in actions.iter_mut().enumerate().take(NUM_CARS) {
             if !self.cars[i].dnf {
-                actions[i] = policy.infer(&obs[i], scratch);
+                *action_slot = policy.infer(&obs[i], scratch);
             }
         }
-        let frame = self.step(&actions);
+        self.step_into(&actions, out);
 
         if let Some(eng) = engineer {
             for (i, car) in self.cars.iter_mut().enumerate().take(NUM_CARS) {
-                if car.dnf || !eng.should_evaluate(&frame, i) {
+                if car.dnf || !eng.should_evaluate(out, i) {
                     continue;
                 }
-                match eng.evaluate_car(&frame, i) {
+                match eng.evaluate_car(out, i) {
                     EngineerDecision::Hold => {}
                     EngineerDecision::AdjustDirective(dir) => {
                         let keep_auto = matches!(car.tactical_directive, TacticalDirective::Auto);
@@ -508,6 +563,19 @@ impl SimWorld {
                         car.vehicle.tyres.wear = 0.0;
                         car.vehicle.tyres.temp_c = target_tyre.optimal_temp_midpoint_c() - 10.0;
                         car.pit_stops = car.pit_stops.saturating_add(1);
+                        let repaired = self.crash_impacts[i].detached_parts_mask
+                            & (ModularPartSlot::FrontWingMain.mask_bit()
+                                | ModularPartSlot::FrontWingEndplateL.mask_bit()
+                                | ModularPartSlot::FrontWingEndplateR.mask_bit());
+                        if repaired != 0 {
+                            self.crash_impacts[i].detached_parts_mask &= !repaired;
+                            self.crash_impacts[i].blendshapes[0] = 0.0;
+                            self.crash_repair_events.push(PartRepairEvent {
+                                repaired_parts_mask: repaired,
+                                car_id: i as u8,
+                                flags: 0,
+                            });
+                        }
                         let keep_auto = matches!(car.tactical_directive, TacticalDirective::Auto);
                         if !keep_auto {
                             car.tactical_directive = outlap_directive;
@@ -517,8 +585,30 @@ impl SimWorld {
                     }
                 }
             }
+            out.crash.impacts = self.crash_impacts;
+            out.crash.repair_events = self.crash_repair_events;
         }
+    }
 
+    /// Runs pure Rust zero-allocation neural inference for all 20 cars, steps physics,
+    /// and optionally executes `RaceEngineer` decisions.
+    pub fn step_ai(
+        &mut self,
+        policy: &DriverPolicy,
+        scratch: &mut DriverScratch,
+        engineer: Option<&mut RaceEngineer>,
+        surrogate: Option<&SurrogateModel>,
+        surrogate_scratch: Option<&mut SurrogateScratch>,
+    ) -> TelemetryFrame {
+        let mut frame = self.snapshot_telemetry();
+        self.step_ai_into(
+            policy,
+            scratch,
+            engineer,
+            surrogate,
+            surrogate_scratch,
+            &mut frame,
+        );
         frame
     }
 
@@ -534,10 +624,19 @@ impl SimWorld {
     }
 
     pub fn step(&mut self, actions: &[CarAction; NUM_CARS]) -> TelemetryFrame {
+        let mut frame = self.snapshot_telemetry();
+        self.step_into(actions, &mut frame);
+        frame
+    }
+
+    /// Advances the simulation by one 60 Hz tick and writes the full snapshot into `out`
+    /// with zero heap allocations for double-buffered clients.
+    pub fn step_into(&mut self, actions: &[CarAction; NUM_CARS], out: &mut TelemetryFrame) {
         let sanitized: [CarAction; NUM_CARS] = std::array::from_fn(|i| actions[i].sanitized());
         let prev_s: [f32; NUM_CARS] = std::array::from_fn(|i| self.cars[i].projection.s);
         let mut any_substep_all_four_off = [false; NUM_CARS];
         self.last_step_events = [CarStepEvents::default(); NUM_CARS];
+        self.begin_crash_tick();
 
         for _ in 0..SUBSTEPS {
             let wetness = self.weather.track_wetness;
@@ -598,8 +697,9 @@ impl SimWorld {
         self.update_pit_boxes_and_double_stack();
         self.update_blue_flags();
         self.update_drs(&prev_s);
+        self.update_crash_hazards_and_marshals();
 
-        self.build_telemetry_frame()
+        self.write_telemetry_into(out);
     }
 
     fn leader_race_progress(&self) -> f32 {
@@ -917,6 +1017,16 @@ impl SimWorld {
                         self.cars[i].vehicle.damage_flags |= DAMAGE_SUSPENSION;
                         self.cars[j].vehicle.damage_flags |= DAMAGE_SUSPENSION;
                     }
+                    if impact_speed > 3.5 {
+                        self.record_car_pair_impact(
+                            i,
+                            j,
+                            best_n,
+                            impact_speed,
+                            hit_front_i,
+                            hit_front_j,
+                        );
+                    }
                 }
             }
             if !any_hit {
@@ -933,6 +1043,8 @@ impl SimWorld {
         let restitution = 0.15_f32;
         let mu_wall = 0.65_f32;
         const MAX_SPEED_MPS: f32 = 130.0;
+        let mut barrier_hits: [(f32, [f32; 2], f32, bool); NUM_CARS] =
+            [(0.0, [0.0, 1.0], 0.0, false); NUM_CARS];
 
         for (i, car) in self.cars.iter_mut().enumerate() {
             if car.dnf {
@@ -1014,6 +1126,9 @@ impl SimWorld {
                     if impact_speed > 18.0 {
                         car.vehicle.damage_flags |= DAMAGE_SUSPENSION;
                     }
+                    if impact_speed > 3.5 && impact_speed > barrier_hits[i].0 {
+                        barrier_hits[i] = (impact_speed, inward_n, proj.s, hit_right);
+                    }
                 }
 
                 proj = self.track.project_point_with_wetness(
@@ -1031,6 +1146,13 @@ impl SimWorld {
                 any_substep_all_four_off[i] = true;
             }
             car.projection = proj;
+        }
+
+        for (i, (impact_speed, inward_n, s_pos, hit_right)) in barrier_hits.into_iter().enumerate()
+        {
+            if impact_speed > 3.5 {
+                self.record_barrier_impact(i, inward_n, s_pos, impact_speed, hit_right);
+            }
         }
     }
 
@@ -1276,6 +1398,514 @@ impl SimWorld {
         false
     }
 
+    fn begin_crash_tick(&mut self) {
+        self.crash_damage_events.clear();
+        self.crash_repair_events.clear();
+        for impact in &mut self.crash_impacts {
+            impact.impact_g_local[0] *= 0.80;
+            impact.impact_g_local[1] *= 0.80;
+            impact.impact_g_local[2] *= 0.80;
+            impact.floor_scrape_intensity *= 0.88;
+        }
+        for h in self.crash_hazards.as_mut_slice() {
+            h.flags &= !(TrackHazard::DEFLECTED_THIS_TICK | TrackHazard::CLEARED_THIS_TICK);
+        }
+    }
+
+    fn record_car_pair_impact(
+        &mut self,
+        car_a: usize,
+        car_b: usize,
+        normal_a_to_b: [f32; 2],
+        impact_speed: f32,
+        hit_front_a: bool,
+        hit_front_b: bool,
+    ) {
+        let mass_a = self.cars[car_a].vehicle.mass_kg();
+        let mass_b = self.cars[car_b].vehicle.mass_kg();
+        let reduced_mass = (mass_a * mass_b) / (mass_a + mass_b).max(1.0);
+        let energy_j = 0.5 * reduced_mass * impact_speed * impact_speed;
+        let g_mag = (impact_speed / (SUBSTEP_DT * 9.81 * 6.0)).clamp(0.0, 45.0);
+
+        let pos_a = self.cars[car_a].vehicle.pos;
+        let pos_b = self.cars[car_b].vehicle.pos;
+        let mid_x = 0.5 * (pos_a[0] + pos_b[0]);
+        let mid_y = 0.5 * (pos_a[1] + pos_b[1]);
+        let elev = self
+            .track
+            .sample_at_s(self.cars[car_a].projection.s)
+            .elevation;
+        let impact_pos = [mid_x, elev + 0.45, -mid_y];
+        let impact_normal = [normal_a_to_b[0], 0.0, -normal_a_to_b[1]];
+        let sector_id = (self.cars[car_a].projection.s / 200.0).floor().max(0.0) as u16;
+
+        let pairs = [
+            (car_a, car_b, hit_front_a, impact_normal),
+            (
+                car_b,
+                car_a,
+                hit_front_b,
+                [-impact_normal[0], 0.0, -impact_normal[2]],
+            ),
+        ];
+
+        for (cid, other, hit_front, n_xyz) in pairs {
+            let yaw = self.cars[cid].vehicle.yaw;
+            let (sy, cy) = yaw.sin_cos();
+            let g_long = (n_xyz[0] * cy - n_xyz[2] * sy) * g_mag;
+            let g_lat = (n_xyz[0] * (-sy) - n_xyz[2] * cy) * g_mag;
+            let vel = self.cars[cid].vehicle.vel;
+            let team_id = self.cars[cid].team_id as u8;
+            let spline_s = self.cars[cid].projection.s;
+            let lat_u = self.cars[cid].projection.lateral_offset;
+            let slot = if hit_front {
+                ModularPartSlot::FrontWingMain
+            } else {
+                ModularPartSlot::RearWingAssembly
+            };
+
+            let imp = &mut self.crash_impacts[cid];
+            imp.impact_g_local[0] = (imp.impact_g_local[0] + g_lat).clamp(-50.0, 50.0);
+            imp.impact_g_local[2] = (imp.impact_g_local[2] + g_long).clamp(-50.0, 50.0);
+            imp.floor_scrape_intensity = imp
+                .floor_scrape_intensity
+                .max((impact_speed / 18.0).clamp(0.15, 1.0));
+
+            let mut flags = 0_u8;
+            let mut shards = 0_u8;
+            let deform = (impact_speed / 28.0).clamp(0.05, 1.0);
+            if hit_front {
+                imp.blendshapes[0] = imp.blendshapes[0].max(deform);
+            } else {
+                imp.blendshapes[3] = imp.blendshapes[3].max(deform * 0.9);
+            }
+            if g_lat.abs() > 4.0 {
+                let side_idx = if g_lat < 0.0 { 1 } else { 2 };
+                imp.blendshapes[side_idx] = imp.blendshapes[side_idx].max(deform * 0.85);
+            }
+
+            if impact_speed > 9.0 {
+                imp.detached_parts_mask |= slot.mask_bit();
+                flags |= DamageEvent::PART_DETACHED;
+                shards = (impact_speed * 0.35).clamp(2.0, 8.0) as u8;
+            }
+            if impact_speed > 13.0 {
+                let wheel_idx = if hit_front { 0 } else { 2 };
+                imp.wheel_camber_offset_rad[wheel_idx] =
+                    (imp.wheel_camber_offset_rad[wheel_idx] + 0.065).clamp(-0.22, 0.22);
+                imp.wheel_toe_offset_rad[wheel_idx] =
+                    (imp.wheel_toe_offset_rad[wheel_idx] + 0.045).clamp(-0.18, 0.18);
+                imp.steering_pull_rad =
+                    (imp.steering_pull_rad + 0.03 * g_lat.signum()).clamp(-0.15, 0.15);
+                imp.coolant_smoke_intensity = imp.coolant_smoke_intensity.max(0.45);
+                imp.active_puncture_mask |= 1 << wheel_idx;
+                imp.wheel_puncture_severity[wheel_idx] =
+                    imp.wheel_puncture_severity[wheel_idx].max(140);
+                flags |= DamageEvent::CAUSED_PUNCTURE;
+            }
+            if impact_speed > 20.0 {
+                imp.tethered_wheels_mask |= 1 << if hit_front { 0 } else { 2 };
+                imp.oil_smoke_intensity = imp.oil_smoke_intensity.max(0.55);
+                flags |= DamageEvent::TRIGGERS_WHEEL_TETHER | DamageEvent::WHEEL_LAUNCH_IMPULSE;
+            }
+
+            let event_id = self.next_damage_event_id;
+            self.next_damage_event_id = self.next_damage_event_id.wrapping_add(1).max(1);
+            self.crash_damage_events.push(DamageEvent {
+                tick: self.tick + 1,
+                event_id,
+                deflected_hazard_id: NO_HAZARD,
+                impact_pos,
+                impact_normal: n_xyz,
+                car_vel: [vel[0], 0.0, -vel[1]],
+                impact_energy_j: energy_j,
+                relative_speed_mps: impact_speed,
+                tecpro_compression_m: 0.0,
+                sector_id,
+                car_id: cid as u8,
+                other_car_id: other as u8,
+                team_id,
+                slot: slot.as_u8(),
+                surface: ImpactSurface::CarBody,
+                spawn_shard_count: shards,
+                flags,
+                _pad: [0; 7],
+            });
+
+            if (flags & DamageEvent::PART_DETACHED) != 0 {
+                self.spawn_hazard_and_assign_marshal(
+                    spline_s,
+                    lat_u,
+                    impact_pos,
+                    [vel[0] * 0.25, 0.6, -vel[1] * 0.25],
+                    sector_id,
+                    if hit_front {
+                        HazardKind::DetachedWingOrBody
+                    } else {
+                        HazardKind::SharpCarbonField
+                    },
+                    team_id,
+                    slot.as_u8(),
+                    deform,
+                );
+            }
+        }
+    }
+
+    fn record_barrier_impact(
+        &mut self,
+        car_idx: usize,
+        inward_n: [f32; 2],
+        s_pos: f32,
+        impact_speed: f32,
+        hit_right: bool,
+    ) {
+        let mass = self.cars[car_idx].vehicle.mass_kg();
+        let energy_j = 0.5 * mass * impact_speed * impact_speed;
+        let g_mag = (impact_speed / (SUBSTEP_DT * 9.81 * 5.0)).clamp(0.0, 60.0);
+        let pos = self.cars[car_idx].vehicle.pos;
+        let vel = self.cars[car_idx].vehicle.vel;
+        let yaw = self.cars[car_idx].vehicle.yaw;
+        let sample = self.track.sample_at_s(s_pos);
+        let impact_pos = [pos[0], sample.elevation + 0.40, -pos[1]];
+        let impact_normal = [inward_n[0], 0.0, -inward_n[1]];
+        let sector_id = (s_pos / 200.0).floor().max(0.0) as u16;
+        let team_id = self.cars[car_idx].team_id as u8;
+        let is_tecpro = sample.curvature.abs() > 0.008;
+        let surface = if is_tecpro {
+            ImpactSurface::TecproBarrier
+        } else {
+            ImpactSurface::ArmcoBarrier
+        };
+        let tecpro_comp = if is_tecpro {
+            (impact_speed / 45.0).clamp(0.0, 0.85)
+        } else {
+            0.0
+        };
+
+        let (sy, cy) = yaw.sin_cos();
+        let g_long = (impact_normal[0] * cy - impact_normal[2] * sy) * g_mag;
+        let g_lat = (impact_normal[0] * (-sy) - impact_normal[2] * cy) * g_mag;
+        let deform = (impact_speed / 24.0).clamp(0.08, 1.0);
+        let slot = if hit_right {
+            ModularPartSlot::FrontWingEndplateR
+        } else {
+            ModularPartSlot::FrontWingEndplateL
+        };
+
+        let imp = &mut self.crash_impacts[car_idx];
+        imp.impact_g_local[0] = (imp.impact_g_local[0] + g_lat).clamp(-60.0, 60.0);
+        imp.impact_g_local[2] = (imp.impact_g_local[2] + g_long).clamp(-60.0, 60.0);
+        imp.blendshapes[0] = imp.blendshapes[0].max(deform);
+        imp.blendshapes[if hit_right { 2 } else { 1 }] =
+            imp.blendshapes[if hit_right { 2 } else { 1 }].max(deform * 0.8);
+        imp.floor_scrape_intensity = imp
+            .floor_scrape_intensity
+            .max((impact_speed / 14.0).clamp(0.25, 1.0));
+
+        let mut flags = 0_u8;
+        let mut shards = 0_u8;
+        if impact_speed > 8.0 {
+            imp.detached_parts_mask |= ModularPartSlot::FrontWingMain.mask_bit() | slot.mask_bit();
+            flags |= DamageEvent::PART_DETACHED;
+            shards = (impact_speed * 0.4).clamp(3.0, 10.0) as u8;
+        }
+        if impact_speed > 14.0 {
+            let w = if hit_right { 1 } else { 0 };
+            imp.wheel_camber_offset_rad[w] =
+                (imp.wheel_camber_offset_rad[w] + 0.08).clamp(-0.26, 0.26);
+            imp.wheel_toe_offset_rad[w] = (imp.wheel_toe_offset_rad[w] - 0.06).clamp(-0.22, 0.22);
+            imp.coolant_smoke_intensity = imp.coolant_smoke_intensity.max(0.6);
+            imp.oil_smoke_intensity = imp.oil_smoke_intensity.max(0.35);
+            imp.active_puncture_mask |= 1 << w;
+            imp.wheel_puncture_severity[w] = imp.wheel_puncture_severity[w].max(180);
+            flags |= DamageEvent::CAUSED_PUNCTURE;
+        }
+        if impact_speed > 22.0 {
+            let w = if hit_right { 1 } else { 0 };
+            imp.tethered_wheels_mask |= 1 << w;
+            flags |= DamageEvent::TRIGGERS_WHEEL_TETHER;
+        }
+
+        let event_id = self.next_damage_event_id;
+        self.next_damage_event_id = self.next_damage_event_id.wrapping_add(1).max(1);
+        self.crash_damage_events.push(DamageEvent {
+            tick: self.tick + 1,
+            event_id,
+            deflected_hazard_id: NO_HAZARD,
+            impact_pos,
+            impact_normal,
+            car_vel: [vel[0], 0.0, -vel[1]],
+            impact_energy_j: energy_j,
+            relative_speed_mps: impact_speed,
+            tecpro_compression_m: tecpro_comp,
+            sector_id,
+            car_id: car_idx as u8,
+            other_car_id: NO_CAR,
+            team_id,
+            slot: slot.as_u8(),
+            surface,
+            spawn_shard_count: shards,
+            flags,
+            _pad: [0; 7],
+        });
+
+        if (flags & DamageEvent::PART_DETACHED) != 0 {
+            self.spawn_hazard_and_assign_marshal(
+                s_pos,
+                self.cars[car_idx].projection.lateral_offset,
+                impact_pos,
+                [inward_n[0] * 1.5, 0.8, -inward_n[1] * 1.5],
+                sector_id,
+                HazardKind::DetachedWingOrBody,
+                team_id,
+                slot.as_u8(),
+                deform,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_hazard_and_assign_marshal(
+        &mut self,
+        spline_s: f32,
+        lateral_u: f32,
+        world_pos: [f32; 3],
+        world_vel: [f32; 3],
+        sector_id: u16,
+        kind: HazardKind,
+        origin_team_id: u8,
+        origin_slot: u8,
+        severity: f32,
+    ) {
+        let hazard_id = self.next_hazard_id;
+        self.next_hazard_id = self.next_hazard_id.wrapping_add(1).max(1);
+
+        let mut assigned_marshal = NO_MARSHAL;
+        if let Some(idx) = self
+            .crash_marshals
+            .as_slice()
+            .iter()
+            .position(|m| m.sector_id == sector_id)
+        {
+            assigned_marshal = self.crash_marshals.items[idx].marshal_id;
+        } else if self.crash_marshals.len() < MAX_ACTIVE_MARSHALS {
+            let m_id = self.crash_marshals.len() as u8;
+            let sample = self.track.sample_at_s(spline_s);
+            let post_lat = sample.barrier_right + 1.5;
+            let post_x = sample.pos[0] + sample.normal[0] * post_lat;
+            let post_y = sample.pos[1] + sample.normal[1] * post_lat;
+            let action = match kind {
+                HazardKind::DetachedWingOrBody => MarshalAction::PickupDebris,
+                HazardKind::SharpCarbonField => MarshalAction::SweepCarbon,
+                HazardKind::StrandedCar => MarshalAction::EvacuateCar,
+            };
+            let task = MarshalTask {
+                target_hazard_id: hazard_id,
+                world_pos: [post_x, sample.elevation, -post_y],
+                facing_yaw_rad: sample.tangent[1].atan2(sample.tangent[0]),
+                move_speed_mps: 0.0,
+                action_progress: 0.0,
+                sector_id,
+                marshal_id: m_id,
+                post_id: (sector_id % 32) as u8,
+                state: MarshalState::WaitingSafeGap,
+                action,
+                carrying_slot: NO_SLOT,
+                carrying_team_id: origin_team_id,
+            };
+            if self.crash_marshals.push(task) {
+                assigned_marshal = m_id;
+            }
+        }
+
+        let hazard = TrackHazard {
+            id: hazard_id,
+            spline_s,
+            lateral_u,
+            world_pos,
+            world_vel,
+            radius_m: if matches!(kind, HazardKind::SharpCarbonField) {
+                1.8
+            } else {
+                0.95
+            },
+            severity: severity.clamp(0.1, 1.0),
+            sector_id,
+            kind,
+            origin_team_id,
+            origin_slot,
+            hit_count: 0,
+            assigned_marshal_id: assigned_marshal,
+            flags: TrackHazard::ON_ASPHALT,
+        };
+        let _ = self.crash_hazards.push(hazard);
+    }
+
+    fn update_crash_hazards_and_marshals(&mut self) {
+        let dt = FIXED_DT;
+        let len = self.crash_marshals.len();
+        for i in 0..len {
+            let mut m = self.crash_marshals.items[i];
+            if m.target_hazard_id == NO_HAZARD {
+                continue;
+            }
+            let hazard_opt = self
+                .crash_hazards
+                .as_slice()
+                .iter()
+                .position(|h| h.id == m.target_hazard_id);
+            let Some(h_idx) = hazard_opt else {
+                m.state = MarshalState::IdleAtPost;
+                m.move_speed_mps = 0.0;
+                m.carrying_slot = NO_SLOT;
+                self.crash_marshals.items[i] = m;
+                continue;
+            };
+            let h = &mut self.crash_hazards.items[h_idx];
+            match m.state {
+                MarshalState::IdleAtPost => {}
+                MarshalState::WaitingSafeGap => {
+                    m.action_progress += dt * 0.65;
+                    if m.action_progress >= 1.0 {
+                        m.action_progress = 0.0;
+                        m.state = MarshalState::EnteringTrack;
+                        m.move_speed_mps = 5.2;
+                    }
+                }
+                MarshalState::EnteringTrack => {
+                    let dx = h.world_pos[0] - m.world_pos[0];
+                    let dz = h.world_pos[2] - m.world_pos[2];
+                    let dist = (dx * dx + dz * dz).sqrt();
+                    if dist <= 1.1 {
+                        m.state = MarshalState::ClearingHazard;
+                        m.move_speed_mps = 0.0;
+                        m.action_progress = 0.0;
+                    } else {
+                        let step = (m.move_speed_mps * dt).min(dist);
+                        m.world_pos[0] += (dx / dist) * step;
+                        m.world_pos[2] += (dz / dist) * step;
+                        m.facing_yaw_rad = (-dz).atan2(dx);
+                    }
+                }
+                MarshalState::ClearingHazard => {
+                    m.action_progress += dt * 0.45;
+                    if m.action_progress >= 0.5 && m.carrying_slot == NO_SLOT {
+                        m.carrying_slot = h.origin_slot;
+                        m.carrying_team_id = h.origin_team_id;
+                    }
+                    if m.action_progress >= 1.0 {
+                        h.flags |= TrackHazard::CLEARED_THIS_TICK;
+                        m.state = MarshalState::ExitingTrack;
+                        m.move_speed_mps = 4.6;
+                        m.action_progress = 0.0;
+                    }
+                }
+                MarshalState::ExitingTrack => {
+                    let sample = self.track.sample_at_s(h.spline_s);
+                    let post_lat = sample.barrier_right + 1.5;
+                    let tx = sample.pos[0] + sample.normal[0] * post_lat;
+                    let tz = -(sample.pos[1] + sample.normal[1] * post_lat);
+                    let dx = tx - m.world_pos[0];
+                    let dz = tz - m.world_pos[2];
+                    let dist = (dx * dx + dz * dz).sqrt();
+                    if dist <= 0.6 {
+                        m.state = MarshalState::IdleAtPost;
+                        m.move_speed_mps = 0.0;
+                        m.carrying_slot = NO_SLOT;
+                        m.target_hazard_id = NO_HAZARD;
+                    } else {
+                        let step = (m.move_speed_mps * dt).min(dist);
+                        m.world_pos[0] += (dx / dist) * step;
+                        m.world_pos[2] += (dz / dist) * step;
+                        m.facing_yaw_rad = (-dz).atan2(dx);
+                    }
+                }
+            }
+            self.crash_marshals.items[i] = m;
+        }
+    }
+
+    pub fn snapshot_telemetry(&self) -> TelemetryFrame {
+        self.build_telemetry_frame()
+    }
+
+    pub fn write_telemetry_into(&self, out: &mut TelemetryFrame) {
+        out.tick = self.tick;
+        out.race_time_sec = self.race_time_sec;
+        out.session_phase = self.session_phase;
+        out.difficulty = self.difficulty;
+        out.lap_preset = self.lap_preset;
+        out.total_laps = self.total_laps;
+        out.ambient_temp_c = self.weather.ambient_temp_c;
+        out.track_temp_c = self.weather.track_temp_c;
+        out.weather_state = self.weather.condition;
+        out.weather_radar = self.weather.radar;
+        out.weather.weather_condition = self.weather.condition;
+        out.weather.track_wetness = self.weather.track_wetness;
+        out.weather.rain_intensity = self.weather.rain_intensity;
+        out.weather.drying_line_factor = self.weather.drying_line_dryness;
+        out.weather.track_temp_c = self.weather.track_temp_c;
+        out.weather.ambient_temp_c = self.weather.ambient_temp_c;
+        out.weather.forecast_wetness = self.weather.forecast_wetness;
+        out.race_control.flags = self.race_control.flags;
+        out.race_control.start_lights_lit = self.race_control.start_lights_lit;
+        out.race_control.wet_race_declared = self.race_control.wet_race_declared;
+        out.race_control.drs_globally_enabled = self.race_control.drs_globally_enabled;
+        out.race_control.safety_car_active = self.race_control.safety_car_active;
+        out.race_control.vsc_delta_target_sec = self.race_control.vsc_delta_target_sec;
+        out.pit_boxes = self.pit_boxes;
+        out.crash = CrashTelemetrySnapshot {
+            impacts: self.crash_impacts,
+            damage_events: self.crash_damage_events,
+            repair_events: self.crash_repair_events,
+            hazards: self.crash_hazards,
+            marshals: self.crash_marshals,
+        };
+
+        for (dst, c) in out.cars.iter_mut().zip(self.cars.iter()) {
+            let sample = self.track.sample_at_s(c.projection.s);
+            dst.car_id = c.car_id;
+            dst.team_id = c.team_id;
+            dst.teammate_car_id = c.teammate_car_id;
+            dst.car_number = c.car_number;
+            dst.tcam_color = c.tcam_color;
+            dst.position = c.position;
+            dst.lap = c.lap;
+            dst.sector = c.sector;
+            dst.s_distance = c.projection.s;
+            dst.lateral_offset = c.projection.lateral_offset;
+            dst.speed_mps = c.vehicle.speed_mps;
+            dst.throttle = c.vehicle.last_action.throttle;
+            dst.brake = c.vehicle.last_action.brake;
+            dst.steer = c.vehicle.last_action.steer;
+            dst.gear = c.vehicle.gear;
+            dst.rpm = c.vehicle.rpm;
+            dst.drs_available = c.vehicle.drs_available;
+            dst.drs_active = c.vehicle.drs_active;
+            dst.tyre_compound = c.vehicle.tyres.compound;
+            dst.tyre_wear = c.vehicle.tyres.remaining_life();
+            dst.tyre_temp_c = c.vehicle.tyres.temp_c;
+            dst.tactical_directive = c.tactical_directive;
+            dst.effective_style_vec = c.effective_style_vec;
+            dst.fuel_kg = c.vehicle.fuel_kg;
+            dst.surface_zone = c.projection.surface_zone;
+            dst.slip_angle_rad = c.vehicle.slip_angle_rad;
+            dst.track_limits_warnings = c.track_limits_warnings;
+            dst.penalty_sec = c.penalty_sec;
+            dst.gap_to_leader_sec = c.gap_to_leader_sec;
+            dst.interval_ahead_sec = c.interval_ahead_sec;
+            dst.in_pit = c.in_pit;
+            dst.is_teammate_in_pit = c.is_teammate_in_pit;
+            dst.blue_flag_active = c.blue_flag_active;
+            dst.pit_stops = c.pit_stops;
+            dst.damage_flags = c.vehicle.damage_flags;
+            dst.dnf = c.dnf;
+            dst.world_pos_xyz = [c.vehicle.pos[0], sample.elevation, -c.vehicle.pos[1]];
+            dst.world_yaw_rad = wrap_pi(c.vehicle.yaw);
+        }
+    }
+
     fn build_telemetry_frame(&self) -> TelemetryFrame {
         let cars: [CarTelemetry; NUM_CARS] = std::array::from_fn(|i| {
             let c = &self.cars[i];
@@ -1337,6 +1967,13 @@ impl SimWorld {
             race_control: self.race_control.clone(),
             cars,
             pit_boxes: self.pit_boxes,
+            crash: CrashTelemetrySnapshot {
+                impacts: self.crash_impacts,
+                damage_events: self.crash_damage_events,
+                repair_events: self.crash_repair_events,
+                hazards: self.crash_hazards,
+                marshals: self.crash_marshals,
+            },
         }
     }
 }

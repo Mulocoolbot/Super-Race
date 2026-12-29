@@ -45,8 +45,12 @@ pub use strategy::{
     UNDERCUT_MIN_STUCK_LAPS, VSC_SC_PIT_LOSS_DISCOUNT,
 };
 pub use telemetry::{
-    CarTelemetry, PitBox, RaceControlTelemetry, RaceFlags, SectorFlag, SessionPhase, TCamColor,
-    TelemetryFrame, TrackFlag, WeatherTelemetry,
+    CarTelemetry, CrashTelemetrySnapshot, DamageEvent, FixedBuf, HazardKind, ImpactSurface,
+    ImpactTelemetry, MarshalAction, MarshalState, MarshalTask, ModularPartSlot, PartRepairEvent,
+    PitBox, RaceControlTelemetry, RaceFlags, SectorFlag, SessionPhase, TCamColor, TelemetryFrame,
+    TrackFlag, TrackHazard, WeatherTelemetry, MAX_ACTIVE_MARSHALS, MAX_CARS,
+    MAX_DAMAGE_EVENTS_PER_TICK, MAX_REPAIR_EVENTS_PER_TICK, MAX_TRACK_HAZARDS, NO_CAR, NO_HAZARD,
+    NO_MARSHAL, NO_SLOT,
 };
 pub use track::{
     load_track_from_path, load_track_from_str, ClimateProfile, ClimateZone, ControlPoint, DrsZone,

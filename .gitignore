@@ -34,8 +34,15 @@ ml/datasets/raw/
 # Blender & Visual QA
 *.blend1
 *.blend2
+assets_pipeline/__pycache__/
+assets_pipeline/.build_cache.json
 qa_renders/
 *.exr
+
+# Local client user settings
+settings.json
+settings.json.tmp
+settings.json.corrupt.bak
 
 # macOS & Packaging
 .DS_Store
