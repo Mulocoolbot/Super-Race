@@ -1,3 +1,5 @@
+#![allow(clippy::useless_conversion)] // pyo3 0.22 #[pymethods] emits PyErr::from under rustc 1.100
+
 use std::path::Path;
 
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray2, PyUntypedArrayMethods};
@@ -9,8 +11,8 @@ use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
 use sim_core::{
     compute_step_reward, encode_surrogate_features, load_track_from_path, CarAction, DriverPolicy,
-    DriverScratch, RewardInput, RewardPrevState, SimWorld, SurrogateModel, SurrogateScratch,
-    Track, TyreCompound, WeatherCondition, ACT_DIM, FIXED_DT, KAPPA_CORNER, NUM_CARS, OBS_DIM,
+    DriverScratch, RewardInput, RewardPrevState, SimWorld, SurrogateModel, SurrogateScratch, Track,
+    TyreCompound, WeatherCondition, ACT_DIM, FIXED_DT, KAPPA_CORNER, NUM_CARS, OBS_DIM,
     SURROGATE_IN_DIM, SURROGATE_OUT_DIM,
 };
 
@@ -139,15 +141,9 @@ impl SingleEnv {
                 let (cond, wet) = if wet_roll < 0.50 {
                     (WeatherCondition::Clear, 0.0_f32)
                 } else if wet_roll < 0.78 {
-                    (
-                        WeatherCondition::LightRain,
-                        self.rng.gen_range(0.18..=0.55),
-                    )
+                    (WeatherCondition::LightRain, self.rng.gen_range(0.18..=0.55))
                 } else {
-                    (
-                        WeatherCondition::HeavyRain,
-                        self.rng.gen_range(0.60..=0.95),
-                    )
+                    (WeatherCondition::HeavyRain, self.rng.gen_range(0.60..=0.95))
                 };
                 let amb: f32 = self.rng.gen_range(12.0_f32..=34.0_f32);
                 let trk = (amb + self.rng.gen_range(3.0_f32..=18.0_f32)).clamp(15.0_f32, 52.0_f32);
@@ -215,9 +211,9 @@ impl SingleEnv {
             };
             let style = self.sample_or_custom_style(i);
 
-            let _ = self.world.reset_car_on_track(
-                i, s_pos, lat, speed, compound, init_wear, init_temp, fuel,
-            );
+            let _ = self
+                .world
+                .reset_car_on_track(i, s_pos, lat, speed, compound, init_wear, init_temp, fuel);
             let _ = self.world.set_car_effective_style_vec(i, style);
 
             self.reward_prev[i] = RewardPrevState {
@@ -270,7 +266,8 @@ impl SingleEnv {
                 if !league_pool.is_empty() {
                     let pol_idx = self.league_assignment[slot] % league_pool.len();
                     let obs = self.world.observe_car(car_idx);
-                    actions[car_idx] = league_pool[pol_idx].infer(&obs, &mut self.scratches[car_idx]);
+                    actions[car_idx] =
+                        league_pool[pol_idx].infer(&obs, &mut self.scratches[car_idx]);
                 } else {
                     // Fallback to safe gentle cruise only before league snapshot is provided.
                     actions[car_idx] = actions[car_idx % ON_POLICY_AGENTS_STAGE3];
@@ -306,7 +303,8 @@ impl SingleEnv {
             }
             .max(1.0);
             let rho = (car.projection.lateral_offset.abs() / half_w).max(0.0);
-            let heading_err = sim_core::physics::wrap_pi(car.vehicle.yaw - car.projection.heading_rad);
+            let heading_err =
+                sim_core::physics::wrap_pi(car.vehicle.yaw - car.projection.heading_rad);
             let kappa_30m = track.lookahead_curvature(car.projection.s, 30.0);
             let kappa_80m = track.lookahead_curvature(car.projection.s, 80.0);
             let spec = car.vehicle.tyres.compound.spec();
@@ -478,6 +476,16 @@ pub struct BatchSimEnv {
     league_pool: Vec<DriverPolicy>,
 }
 
+type StepReturn = (
+    Py<PyArray2<f32>>,
+    Py<PyArray1<f32>>,
+    Py<PyArray1<bool>>,
+    Py<PyArray1<bool>>,
+    PyObject,
+);
+
+type RolloutArrays = (Py<PyArray2<f32>>, Py<PyArray2<f32>>);
+
 #[pymethods]
 impl BatchSimEnv {
     #[new]
@@ -541,10 +549,13 @@ impl BatchSimEnv {
         let base_seed = self.base_seed;
         let league_len = self.league_pool.len();
         py.allow_threads(|| {
-            self.envs.par_iter_mut().enumerate().for_each(|(env_idx, env)| {
-                env.stage = stage;
-                env.reset(Some(base_seed.wrapping_add(env_idx as u64)), league_len);
-            });
+            self.envs
+                .par_iter_mut()
+                .enumerate()
+                .for_each(|(env_idx, env)| {
+                    env.stage = stage;
+                    env.reset(Some(base_seed.wrapping_add(env_idx as u64)), league_len);
+                });
         });
         Ok(())
     }
@@ -552,8 +563,9 @@ impl BatchSimEnv {
     fn set_league_policies(&mut self, policy_paths: Vec<String>) -> PyResult<()> {
         let mut loaded = Vec::with_capacity(policy_paths.len());
         for p in policy_paths {
-            let pol = DriverPolicy::load_from_path(Path::new(&p))
-                .map_err(|e| PyValueError::new_err(format!("failed to load league policy '{p}': {e}")))?;
+            let pol = DriverPolicy::load_from_path(Path::new(&p)).map_err(|e| {
+                PyValueError::new_err(format!("failed to load league policy '{p}': {e}"))
+            })?;
             loaded.push(pol);
         }
         self.league_pool = loaded;
@@ -591,7 +603,7 @@ impl BatchSimEnv {
         };
         for (env_idx, env) in self.envs.iter_mut().enumerate() {
             let mut styles = [[0.5_f32; 5]; NUM_CARS];
-            for local in 0..per_env {
+            for (local, style_slot) in styles.iter_mut().enumerate().take(per_env) {
                 let row_idx = env_idx * per_env + local;
                 let s = [
                     arr[[row_idx, 0]],
@@ -600,7 +612,7 @@ impl BatchSimEnv {
                     arr[[row_idx, 3]],
                     arr[[row_idx, 4]],
                 ];
-                styles[local] = s;
+                *style_slot = s;
                 let _ = env.world.set_car_effective_style_vec(local, s);
             }
             env.custom_style_vecs = Some(styles);
@@ -636,17 +648,7 @@ impl BatchSimEnv {
         Ok(arr.unbind())
     }
 
-    fn step(
-        &mut self,
-        py: Python<'_>,
-        actions: PyReadonlyArray2<f32>,
-    ) -> PyResult<(
-        Py<PyArray2<f32>>,
-        Py<PyArray1<f32>>,
-        Py<PyArray1<bool>>,
-        Py<PyArray1<bool>>,
-        PyObject,
-    )> {
+    fn step(&mut self, py: Python<'_>, actions: PyReadonlyArray2<f32>) -> PyResult<StepReturn> {
         let shape = actions.shape();
         let per_env = if self.stage == 3 {
             ON_POLICY_AGENTS_STAGE3
@@ -702,10 +704,10 @@ impl BatchSimEnv {
 
         let infos = PyList::empty_bound(py);
         for (env_idx, env_summaries) in done_summaries.iter().enumerate() {
-            for local in 0..per_env {
+            for (local, env_metric) in self.envs[env_idx].metrics.iter().enumerate().take(per_env) {
                 let d = PyDict::new_bound(py);
                 let summary_opt = env_summaries.get(local).and_then(|x| x.as_ref());
-                let m = summary_opt.unwrap_or(&self.envs[env_idx].metrics[local]);
+                let m = summary_opt.unwrap_or(env_metric);
                 d.set_item("completed_laps", m.completed_laps)?;
                 d.set_item("last_lap_time_sec", m.last_lap_time_sec)?;
                 d.set_item("track_limits_violations", m.track_limits_violations)?;
@@ -739,7 +741,7 @@ impl BatchSimEnv {
         policy_path: &str,
         num_episodes: usize,
         seed: u64,
-    ) -> PyResult<(Py<PyArray2<f32>>, Py<PyArray2<f32>>)> {
+    ) -> PyResult<RolloutArrays> {
         if num_episodes == 0 {
             return Err(PyValueError::new_err("num_episodes must be >= 1"));
         }
@@ -753,7 +755,8 @@ impl BatchSimEnv {
                 (0..num_episodes)
                     .into_par_iter()
                     .map(|ep| {
-                        let ep_seed = seed.wrapping_add((ep as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                        let ep_seed =
+                            seed.wrapping_add((ep as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
                         let mut rng = ChaCha8Rng::seed_from_u64(ep_seed);
                         let mut world = SimWorld::new(track.clone(), ep_seed);
                         for i in 1..NUM_CARS {
@@ -818,9 +821,9 @@ impl BatchSimEnv {
                         let scale = lap_len / dist;
                         let elapsed_sec = horizon_ticks as f32 * FIXED_DT;
                         let exp_lap_time = (elapsed_sec * scale).clamp(72.0, 185.0);
-                        let exp_wear_delta =
-                            ((end_car.vehicle.tyres.wear - start_wear).max(0.0) * scale)
-                                .clamp(0.002, 0.35);
+                        let exp_wear_delta = ((end_car.vehicle.tyres.wear - start_wear).max(0.0)
+                            * scale)
+                            .clamp(0.002, 0.35);
                         let exp_temp_delta = ((end_car.vehicle.tyres.temp_c - start_temp)
                             * (scale * 0.35).min(2.0))
                         .clamp(-35.0, 50.0);

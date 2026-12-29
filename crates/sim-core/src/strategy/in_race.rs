@@ -97,8 +97,8 @@ impl RaceEngineer {
             return EngineerDecision::Hold;
         }
 
-        let is_player_auto =
-            car_id == self.player_car_id && matches!(car.tactical_directive, TacticalDirective::Auto);
+        let is_player_auto = car_id == self.player_car_id
+            && matches!(car.tactical_directive, TacticalDirective::Auto);
         let cfg = if is_player_auto && matches!(self.difficulty, Difficulty::Easy) {
             // Player Auto directive is calibrated at Medium-Hard level regardless of opponent Easy.
             DifficultyConfig::MEDIUM
@@ -167,7 +167,10 @@ impl RaceEngineer {
             TrackFlag::Vsc | TrackFlag::SafetyCar
         );
         let discounted_loss = self.pit_loss_sec * (1.0 - VSC_SC_PIT_LOSS_DISCOUNT);
-        if vsc_or_sc && remaining_laps >= 2 && discounted_loss < self.pit_loss_sec * 0.66 && life < 0.68
+        if vsc_or_sc
+            && remaining_laps >= 2
+            && discounted_loss < self.pit_loss_sec * 0.66
+            && life < 0.68
         {
             if let Some(target_tyre) = select_next_stop_tyre(
                 &self.plans[car_id],
@@ -206,7 +209,9 @@ impl RaceEngineer {
                 .unwrap_or(life < 0.55)
             && remaining_laps >= 2;
 
-        let scheduled_due = scheduled_stop.map(|s| car.lap >= s.target_lap).unwrap_or(false);
+        let scheduled_due = scheduled_stop
+            .map(|s| car.lap >= s.target_lap)
+            .unwrap_or(false);
         let cliff_critical = life < 0.24 && remaining_laps >= 1;
 
         if (scheduled_due || in_undercut_window || cliff_critical) && remaining_laps >= 1 {
@@ -313,14 +318,18 @@ fn detect_weather_crossover(
         if wetness >= 0.68 {
             return Some(TyreCompound::FullWet);
         }
-        if wetness <= 0.14 || (wetness <= 0.20 && tyre_temp_c > current.spec().overheat_blister_threshold_c) {
+        if wetness <= 0.14
+            || (wetness <= 0.20 && tyre_temp_c > current.spec().overheat_blister_threshold_c)
+        {
             return Some(TyreCompound::Medium);
         }
     } else if current == TyreCompound::FullWet {
         if wetness <= 0.14 {
             return Some(TyreCompound::Medium);
         }
-        if wetness <= 0.42 || (wetness <= 0.52 && tyre_temp_c > current.spec().overheat_blister_threshold_c) {
+        if wetness <= 0.42
+            || (wetness <= 0.52 && tyre_temp_c > current.spec().overheat_blister_threshold_c)
+        {
             return Some(TyreCompound::Intermediate);
         }
     }

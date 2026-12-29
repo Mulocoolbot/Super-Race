@@ -122,16 +122,16 @@ impl FlatLayer {
             let mut s1 = 0.0_f32;
             let mut s2 = 0.0_f32;
             let mut s3 = 0.0_f32;
-            let mut chunks_w = row.chunks_exact(4);
-            let mut chunks_x = input[..in_dim].chunks_exact(4);
-            for (cw, cx) in chunks_w.by_ref().zip(chunks_x.by_ref()) {
+            let (chunks_w, rem_w) = row.as_chunks::<4>();
+            let (chunks_x, rem_x) = input[..in_dim].as_chunks::<4>();
+            for (cw, cx) in chunks_w.iter().zip(chunks_x.iter()) {
                 s0 += cw[0] * cx[0];
                 s1 += cw[1] * cx[1];
                 s2 += cw[2] * cx[2];
                 s3 += cw[3] * cx[3];
             }
             let mut acc = self.bias[r] + ((s0 + s1) + (s2 + s3));
-            for (&w, &x) in chunks_w.remainder().iter().zip(chunks_x.remainder().iter()) {
+            for (&w, &x) in rem_w.iter().zip(rem_x.iter()) {
                 acc += w * x;
             }
             output[r] = match activation {

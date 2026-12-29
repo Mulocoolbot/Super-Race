@@ -79,8 +79,9 @@ fn throughput_benchmark_20_cars_full_ai() {
         .expect("workspace root");
     let policy = DriverPolicy::load_from_path(&root.join("assets/models/driver_policy.json"))
         .expect("load driver_policy.json");
-    let surrogate = SurrogateModel::load_from_path(&root.join("assets/models/surrogate_model.json"))
-        .expect("load surrogate_model.json");
+    let surrogate =
+        SurrogateModel::load_from_path(&root.join("assets/models/surrogate_model.json"))
+            .expect("load surrogate_model.json");
 
     let track = load_monza_track();
     let roster = RosterManager::default_f1_roster()
@@ -132,9 +133,8 @@ fn throughput_benchmark_20_cars_full_ai() {
             Some(&surrogate),
             Some(&mut s_scratch),
         );
-        checksum ^= frame.cars[0].speed_mps.to_bits() as u64
-            ^ frame.cars[19].position as u64
-            ^ frame.tick;
+        checksum ^=
+            frame.cars[0].speed_mps.to_bits() as u64 ^ frame.cars[19].position as u64 ^ frame.tick;
     }
     let elapsed = start.elapsed();
     let total_ms = elapsed.as_secs_f64() * 1000.0;

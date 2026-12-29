@@ -4,12 +4,12 @@ use std::time::Instant;
 
 use common::load_monza_track;
 use sim_core::{
-    compute_canonical_payload_sha256, encode_surrogate_features, CarAction, DenseLayer,
-    Difficulty, DifficultyConfig, DriverPolicy, DriverScratch, EngineerDecision, LapPreset,
-    ModelFile, PreRaceStrategist, RaceEngineer, RadarForecastStep, RosterManager, SimError,
-    SimWorld, SurrogateModel, SurrogateScratch, TacticalDirective, TacticalFocus, TempoMode,
-    TrackFlag, TyreCompound, WeatherCondition, WeatherRadar, ACT_DIM, MODEL_SCHEMA_VERSION,
-    NUM_CARS, OBS_DIM, SURROGATE_IN_DIM, SURROGATE_OUT_DIM,
+    compute_canonical_payload_sha256, encode_surrogate_features, CarAction, DenseLayer, Difficulty,
+    DifficultyConfig, DriverPolicy, DriverScratch, EngineerDecision, LapPreset, ModelFile,
+    PreRaceStrategist, RaceEngineer, RadarForecastStep, RosterManager, SimError, SimWorld,
+    SurrogateModel, SurrogateScratch, TacticalDirective, TacticalFocus, TempoMode, TrackFlag,
+    TyreCompound, WeatherCondition, WeatherRadar, ACT_DIM, MODEL_SCHEMA_VERSION, NUM_CARS, OBS_DIM,
+    SURROGATE_IN_DIM, SURROGATE_OUT_DIM,
 };
 
 fn build_signed_model(
@@ -21,19 +21,31 @@ fn build_signed_model(
 ) -> ModelFile {
     let h0 = DenseLayer {
         weights: (0..hidden_w)
-            .map(|r| (0..in_dim).map(|c| ((r + c) as f32 * 0.003).sin() * 0.05).collect())
+            .map(|r| {
+                (0..in_dim)
+                    .map(|c| ((r + c) as f32 * 0.003).sin() * 0.05)
+                    .collect()
+            })
             .collect(),
         bias: (0..hidden_w).map(|r| (r as f32) * 0.001).collect(),
     };
     let h1 = DenseLayer {
         weights: (0..hidden_w)
-            .map(|r| (0..hidden_w).map(|c| ((r * 3 + c) as f32 * 0.002).cos() * 0.04).collect())
+            .map(|r| {
+                (0..hidden_w)
+                    .map(|c| ((r * 3 + c) as f32 * 0.002).cos() * 0.04)
+                    .collect()
+            })
             .collect(),
         bias: vec![0.0; hidden_w],
     };
     let out = DenseLayer {
         weights: (0..out_dim)
-            .map(|r| (0..hidden_w).map(|c| ((r + c * 2) as f32 * 0.005).sin() * 0.05).collect())
+            .map(|r| {
+                (0..hidden_w)
+                    .map(|c| ((r + c * 2) as f32 * 0.005).sin() * 0.05)
+                    .collect()
+            })
             .collect(),
         bias: if model_type == "driver_policy" {
             vec![0.65, 0.0, 0.0, 0.5]
@@ -70,8 +82,9 @@ fn build_signed_model(
 
 #[test]
 fn model_loader_validates_schema_sha_bounds_and_path_traversal() {
-    let err = DriverPolicy::load_from_path(std::path::Path::new("../assets/models/driver_policy.json"))
-        .unwrap_err();
+    let err =
+        DriverPolicy::load_from_path(std::path::Path::new("../assets/models/driver_policy.json"))
+            .unwrap_err();
     assert!(matches!(err, SimError::InvalidPath(_)));
 
     let valid_driver = build_signed_model("driver_policy", "tanh", OBS_DIM, 128, ACT_DIM);
@@ -109,8 +122,13 @@ fn model_loader_validates_schema_sha_bounds_and_path_traversal() {
         Err(SimError::InvalidModel(_))
     ));
 
-    let valid_surrogate =
-        build_signed_model("surrogate_model", "relu", SURROGATE_IN_DIM, 64, SURROGATE_OUT_DIM);
+    let valid_surrogate = build_signed_model(
+        "surrogate_model",
+        "relu",
+        SURROGATE_IN_DIM,
+        64,
+        SURROGATE_OUT_DIM,
+    );
     let s_json = serde_json::to_string(&valid_surrogate).expect("serialize surrogate");
     let model = SurrogateModel::load_from_str(&s_json).expect("load valid surrogate");
     let mut s_scratch = SurrogateScratch::default();
@@ -125,9 +143,14 @@ fn model_loader_validates_schema_sha_bounds_and_path_traversal() {
 fn pure_rust_20_car_inference_meets_1ms_budget() {
     let track = load_monza_track();
     let mut world = SimWorld::new(track, 777);
-    let driver_json =
-        serde_json::to_string(&build_signed_model("driver_policy", "tanh", OBS_DIM, 128, ACT_DIM))
-            .unwrap();
+    let driver_json = serde_json::to_string(&build_signed_model(
+        "driver_policy",
+        "tanh",
+        OBS_DIM,
+        128,
+        ACT_DIM,
+    ))
+    .unwrap();
     let policy = DriverPolicy::load_from_str(&driver_json).unwrap();
     let mut scratch = DriverScratch::default();
 
@@ -234,12 +257,18 @@ fn difficulty_config_constants_and_pre_race_strategist_rules() {
                 )
         })
         .count();
-    assert!(easy_soft_agg >= 5, "expected Easy thermal blindness picks, got {easy_soft_agg}");
+    assert!(
+        easy_soft_agg >= 5,
+        "expected Easy thermal blindness picks, got {easy_soft_agg}"
+    );
 
     for p in &hard_hot {
         assert!(p.stop_count >= 1, "dry Laps15 requires mandatory stop");
         let s0 = p.planned_stops[0].expect("first planned stop");
-        assert_ne!(p.starting_tyre, s0.target_tyre, "dry race requires 2 distinct compounds");
+        assert_ne!(
+            p.starting_tyre, s0.target_tyre,
+            "dry race requires 2 distinct compounds"
+        );
     }
 
     // Wet radar unlocks Intermediate/FullWet candidates.
@@ -411,11 +440,18 @@ fn trained_assets_models_load_and_drive_20_cars() {
     }
 
     let moving = frame.cars.iter().filter(|c| c.speed_mps > 1.0).count();
-    let max_speed = frame.cars.iter().map(|c| c.speed_mps).fold(0.0_f32, f32::max);
+    let max_speed = frame
+        .cars
+        .iter()
+        .map(|c| c.speed_mps)
+        .fold(0.0_f32, f32::max);
     // On a tight standing grid start, cars behind close rivals may hold brake for learned collision avoidance.
     assert!(
         moving >= 8 && max_speed > 15.0,
         "expected trained policy to accelerate cars, moving={moving}, max_speed={max_speed:.2}"
     );
-    assert!(frame.cars.iter().all(|c| c.speed_mps.is_finite() && c.tyre_temp_c.is_finite()));
+    assert!(frame
+        .cars
+        .iter()
+        .all(|c| c.speed_mps.is_finite() && c.tyre_temp_c.is_finite()));
 }

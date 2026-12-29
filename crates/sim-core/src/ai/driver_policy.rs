@@ -40,11 +40,7 @@ impl DriverPolicy {
     }
 
     #[inline]
-    pub fn infer_raw(
-        &self,
-        obs: &[f32; OBS_DIM],
-        scratch: &mut DriverScratch,
-    ) -> [f32; ACT_DIM] {
+    pub fn infer_raw(&self, obs: &[f32; OBS_DIM], scratch: &mut DriverScratch) -> [f32; ACT_DIM] {
         let mut out = [0.0_f32; ACT_DIM];
         self.net.forward_into(obs, &mut out, &mut scratch.inner);
         let clamp = |v: f32, lo: f32, hi: f32| {

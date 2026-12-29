@@ -118,8 +118,9 @@ fn audit_sprint15_zero_hot_loop_allocations() {
         .expect("workspace root");
     let policy = DriverPolicy::load_from_path(&root.join("assets/models/driver_policy.json"))
         .expect("load driver_policy.json");
-    let surrogate = SurrogateModel::load_from_path(&root.join("assets/models/surrogate_model.json"))
-        .expect("load surrogate_model.json");
+    let surrogate =
+        SurrogateModel::load_from_path(&root.join("assets/models/surrogate_model.json"))
+            .expect("load surrogate_model.json");
     let track3 = load_track_from_path(&path).expect("load monza.json");
     let styles: [[f32; 5]; NUM_CARS] = std::array::from_fn(|i| roster[i].base_style_vec);
     let grid_pos: [u8; NUM_CARS] = std::array::from_fn(|i| (i + 1) as u8);

@@ -429,10 +429,7 @@ impl SimWorld {
             0.0
         };
         vehicle.tyres.temp_c = if initial_temp_c.is_finite() {
-            initial_temp_c.clamp(
-                crate::tyres::MIN_TYRE_TEMP_C,
-                crate::tyres::MAX_TYRE_TEMP_C,
-            )
+            initial_temp_c.clamp(crate::tyres::MIN_TYRE_TEMP_C, crate::tyres::MAX_TYRE_TEMP_C)
         } else {
             compound.optimal_temp_midpoint_c()
         };
@@ -473,7 +470,7 @@ impl SimWorld {
         &mut self,
         policy: &DriverPolicy,
         scratch: &mut DriverScratch,
-        mut engineer: Option<&mut RaceEngineer>,
+        engineer: Option<&mut RaceEngineer>,
         _surrogate: Option<&SurrogateModel>,
         _surrogate_scratch: Option<&mut SurrogateScratch>,
     ) -> TelemetryFrame {
@@ -486,43 +483,37 @@ impl SimWorld {
         }
         let frame = self.step(&actions);
 
-        if let Some(eng) = engineer.as_deref_mut() {
-            for i in 0..NUM_CARS {
-                if self.cars[i].dnf || !eng.should_evaluate(&frame, i) {
+        if let Some(eng) = engineer {
+            for (i, car) in self.cars.iter_mut().enumerate().take(NUM_CARS) {
+                if car.dnf || !eng.should_evaluate(&frame, i) {
                     continue;
                 }
                 match eng.evaluate_car(&frame, i) {
                     EngineerDecision::Hold => {}
                     EngineerDecision::AdjustDirective(dir) => {
-                        let keep_auto =
-                            matches!(self.cars[i].tactical_directive, TacticalDirective::Auto);
+                        let keep_auto = matches!(car.tactical_directive, TacticalDirective::Auto);
                         if !keep_auto {
-                            self.cars[i].tactical_directive = dir;
+                            car.tactical_directive = dir;
                         }
                         if !matches!(dir, TacticalDirective::Auto) {
-                            self.cars[i].effective_style_vec =
-                                compute_effective_style_vec(self.cars[i].base_style_vec, dir, None);
+                            car.effective_style_vec =
+                                compute_effective_style_vec(car.base_style_vec, dir, None);
                         }
                     }
                     EngineerDecision::BoxThisLap {
                         target_tyre,
                         outlap_directive,
                     } => {
-                        self.cars[i].vehicle.tyres.compound = target_tyre;
-                        self.cars[i].vehicle.tyres.wear = 0.0;
-                        self.cars[i].vehicle.tyres.temp_c =
-                            target_tyre.optimal_temp_midpoint_c() - 10.0;
-                        self.cars[i].pit_stops = self.cars[i].pit_stops.saturating_add(1);
-                        let keep_auto =
-                            matches!(self.cars[i].tactical_directive, TacticalDirective::Auto);
+                        car.vehicle.tyres.compound = target_tyre;
+                        car.vehicle.tyres.wear = 0.0;
+                        car.vehicle.tyres.temp_c = target_tyre.optimal_temp_midpoint_c() - 10.0;
+                        car.pit_stops = car.pit_stops.saturating_add(1);
+                        let keep_auto = matches!(car.tactical_directive, TacticalDirective::Auto);
                         if !keep_auto {
-                            self.cars[i].tactical_directive = outlap_directive;
+                            car.tactical_directive = outlap_directive;
                         }
-                        self.cars[i].effective_style_vec = compute_effective_style_vec(
-                            self.cars[i].base_style_vec,
-                            outlap_directive,
-                            None,
-                        );
+                        car.effective_style_vec =
+                            compute_effective_style_vec(car.base_style_vec, outlap_directive, None);
                     }
                 }
             }

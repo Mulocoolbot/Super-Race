@@ -196,7 +196,8 @@ pub fn compute_step_reward(inp: &RewardInput, prev: &mut RewardPrevState) -> Rew
             if (0.0..=25.0).contains(&d_ahead) && !inp.car_hit {
                 let slipstream_bonus = 0.22 * z_agg * progress_norm;
                 let closing_bonus = if inp.speed_mps > 0.65 * V_REF_MPS {
-                    let closing = ((inp.speed_mps - inp.rival_ahead_speed_mps) / 15.0).clamp(0.0, 1.0);
+                    let closing =
+                        ((inp.speed_mps - inp.rival_ahead_speed_mps) / 15.0).clamp(0.0, 1.0);
                     0.15 * z_agg * closing
                 } else {
                     0.0

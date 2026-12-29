@@ -60,8 +60,7 @@ impl PreRaceStrategist {
         let mut plans = [StintPlan::default(); NUM_CARS];
 
         for car_id in 0..NUM_CARS {
-            let car_seed = seed
-                .wrapping_add((car_id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+            let car_seed = seed.wrapping_add((car_id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
                 ^ ((difficulty.as_u8() as u64) << 40);
             plans[car_id] = Self::plan_car(
                 difficulty,
@@ -121,14 +120,14 @@ impl PreRaceStrategist {
         style_vec: [f32; 5],
         grid_position: u8,
         surrogate: Option<&SurrogateModel>,
-        mut surrogate_scratch: Option<&mut SurrogateScratch>,
+        surrogate_scratch: Option<&mut SurrogateScratch>,
         seed: u64,
     ) -> StintPlan {
         let cfg = difficulty.config();
         let laps = total_laps.max(1);
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         let mut local_scratch = SurrogateScratch::default();
-        let scratch = match surrogate_scratch.as_deref_mut() {
+        let scratch = match surrogate_scratch {
             Some(s) => s,
             None => &mut local_scratch,
         };
@@ -193,8 +192,8 @@ impl PreRaceStrategist {
 
         let mut draw = rng.gen::<f32>() * weight_sum;
         let mut chosen = count - 1;
-        for idx in 0..count {
-            draw -= weights[idx];
+        for (idx, &w) in weights.iter().enumerate().take(count) {
+            draw -= w;
             if draw <= 0.0 {
                 chosen = idx;
                 break;
@@ -239,10 +238,17 @@ fn generate_candidates(
         }
     }
     let wet_allowed = track_wetness > 0.15 || max_radar_rain >= 0.55;
-    let allow_zero_stop = matches!(lap_preset, LapPreset::Laps5 | LapPreset::Laps7) || total_laps <= 7;
-    let split_mid = (total_laps / 2).max(2).min(total_laps.saturating_sub(1).max(2));
-    let split_early = ((total_laps * 38) / 100).max(2).min(total_laps.saturating_sub(1).max(2));
-    let split_late = ((total_laps * 62) / 100).max(2).min(total_laps.saturating_sub(1).max(2));
+    let allow_zero_stop =
+        matches!(lap_preset, LapPreset::Laps5 | LapPreset::Laps7) || total_laps <= 7;
+    let split_mid = (total_laps / 2)
+        .max(2)
+        .min(total_laps.saturating_sub(1).max(2));
+    let split_early = ((total_laps * 38) / 100)
+        .max(2)
+        .min(total_laps.saturating_sub(1).max(2));
+    let split_late = ((total_laps * 62) / 100)
+        .max(2)
+        .min(total_laps.saturating_sub(1).max(2));
 
     let make_directive = |tempo: TempoMode| TacticalDirective::Manual { tempo, focus };
 
@@ -351,14 +357,54 @@ fn generate_candidates(
 
     // Legal dry 1-stop plans using two distinct dry compounds (mandatory on Laps10/15/Full).
     let one_stop_pairs: [(TyreCompound, TyreCompound, u16, TempoMode); 8] = [
-        (TyreCompound::Soft, TyreCompound::Medium, split_early, TempoMode::Aggressive),
-        (TyreCompound::Soft, TyreCompound::Medium, split_early, TempoMode::Balanced),
-        (TyreCompound::Soft, TyreCompound::Hard, split_early, TempoMode::Balanced),
-        (TyreCompound::Medium, TyreCompound::Hard, split_mid, TempoMode::Balanced),
-        (TyreCompound::Medium, TyreCompound::Hard, split_mid, TempoMode::Conservative),
-        (TyreCompound::Medium, TyreCompound::Soft, split_late, TempoMode::Balanced),
-        (TyreCompound::Hard, TyreCompound::Medium, split_late, TempoMode::Conservative),
-        (TyreCompound::Hard, TyreCompound::Soft, split_late, TempoMode::Conservative),
+        (
+            TyreCompound::Soft,
+            TyreCompound::Medium,
+            split_early,
+            TempoMode::Aggressive,
+        ),
+        (
+            TyreCompound::Soft,
+            TyreCompound::Medium,
+            split_early,
+            TempoMode::Balanced,
+        ),
+        (
+            TyreCompound::Soft,
+            TyreCompound::Hard,
+            split_early,
+            TempoMode::Balanced,
+        ),
+        (
+            TyreCompound::Medium,
+            TyreCompound::Hard,
+            split_mid,
+            TempoMode::Balanced,
+        ),
+        (
+            TyreCompound::Medium,
+            TyreCompound::Hard,
+            split_mid,
+            TempoMode::Conservative,
+        ),
+        (
+            TyreCompound::Medium,
+            TyreCompound::Soft,
+            split_late,
+            TempoMode::Balanced,
+        ),
+        (
+            TyreCompound::Hard,
+            TyreCompound::Medium,
+            split_late,
+            TempoMode::Conservative,
+        ),
+        (
+            TyreCompound::Hard,
+            TyreCompound::Soft,
+            split_late,
+            TempoMode::Conservative,
+        ),
     ];
     for (s_tyre, e_tyre, pit_lap, tempo) in one_stop_pairs {
         push(
@@ -382,12 +428,34 @@ fn generate_candidates(
 
     if total_laps >= 12 {
         let s1 = ((total_laps * 30) / 100).max(2);
-        let s2 = ((total_laps * 64) / 100).max(s1 + 2).min(total_laps.saturating_sub(1));
+        let s2 = ((total_laps * 64) / 100)
+            .max(s1 + 2)
+            .min(total_laps.saturating_sub(1));
         for (t0, t1, t2, tempo) in [
-            (TyreCompound::Soft, TyreCompound::Medium, TyreCompound::Soft, TempoMode::Aggressive),
-            (TyreCompound::Soft, TyreCompound::Hard, TyreCompound::Medium, TempoMode::Balanced),
-            (TyreCompound::Medium, TyreCompound::Soft, TyreCompound::Medium, TempoMode::Aggressive),
-            (TyreCompound::Hard, TyreCompound::Medium, TyreCompound::Soft, TempoMode::Conservative),
+            (
+                TyreCompound::Soft,
+                TyreCompound::Medium,
+                TyreCompound::Soft,
+                TempoMode::Aggressive,
+            ),
+            (
+                TyreCompound::Soft,
+                TyreCompound::Hard,
+                TyreCompound::Medium,
+                TempoMode::Balanced,
+            ),
+            (
+                TyreCompound::Medium,
+                TyreCompound::Soft,
+                TyreCompound::Medium,
+                TempoMode::Aggressive,
+            ),
+            (
+                TyreCompound::Hard,
+                TyreCompound::Medium,
+                TyreCompound::Soft,
+                TempoMode::Conservative,
+            ),
         ] {
             push(
                 out,
@@ -510,7 +578,8 @@ fn evaluate_plan_cost(
 
         let spec = compound.spec();
         let cliff_penalty = if wear > spec.cliff_wear_threshold {
-            let excess = (wear - spec.cliff_wear_threshold) / (1.0 - spec.cliff_wear_threshold).max(0.05);
+            let excess =
+                (wear - spec.cliff_wear_threshold) / (1.0 - spec.cliff_wear_threshold).max(0.05);
             14.0 * excess * excess
         } else {
             0.0
@@ -596,7 +665,8 @@ fn analytical_lap_estimate(
         * dry_wet_stress
         * style_wear.clamp(0.75, 1.35);
 
-    let target_temp = track_temp_c + 64.0 * spec.heat_up_rate - 42.0 * wetness * spec.water_cooling_factor / 0.045;
+    let target_temp = track_temp_c + 64.0 * spec.heat_up_rate
+        - 42.0 * wetness * spec.water_cooling_factor / 0.045;
     let d_temp = (target_temp - tyre_temp_c) * 0.25;
     (lap_time, d_wear, d_temp)
 }

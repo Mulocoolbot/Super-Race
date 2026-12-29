@@ -18,8 +18,9 @@ fn load_models() -> (DriverPolicy, SurrogateModel) {
         .expect("workspace root");
     let policy = DriverPolicy::load_from_path(&root.join("assets/models/driver_policy.json"))
         .expect("load driver_policy.json");
-    let surrogate = SurrogateModel::load_from_path(&root.join("assets/models/surrogate_model.json"))
-        .expect("load surrogate_model.json");
+    let surrogate =
+        SurrogateModel::load_from_path(&root.join("assets/models/surrogate_model.json"))
+            .expect("load surrogate_model.json");
     (policy, surrogate)
 }
 
@@ -38,22 +39,31 @@ fn find_regime_seed(track: &sim_core::Track, target: WeatherRegime, laps: u16) -
     panic!("could not locate seed for regime {target:?}");
 }
 
+struct SoakContext<'a> {
+    track: &'a sim_core::Track,
+    roster: &'a [sim_core::ResolvedDriver; NUM_CARS],
+    policy: &'a DriverPolicy,
+    surrogate: &'a SurrogateModel,
+}
+
 fn run_soak_scenario(
     label: &str,
-    track: &sim_core::Track,
-    roster: &[sim_core::ResolvedDriver; NUM_CARS],
-    policy: &DriverPolicy,
-    surrogate: &SurrogateModel,
+    ctx: &SoakContext<'_>,
     difficulty: Difficulty,
     game_mode: GameMode,
     weather_config: WeatherConfig,
     seed: u64,
     ticks: usize,
 ) -> (u64, [u8; NUM_CARS], f32, f32, u32) {
+    let SoakContext {
+        track,
+        roster,
+        policy,
+        surrogate,
+    } = *ctx;
     let styles: [[f32; 5]; NUM_CARS] = std::array::from_fn(|i| roster[i].base_style_vec);
     let grid_pos: [u8; NUM_CARS] = std::array::from_fn(|i| (i + 1) as u8);
-    let init_weather =
-        WeatherState::from_climate(seed, track.climate_profile, weather_config, 10);
+    let init_weather = WeatherState::from_climate(seed, track.climate_profile, weather_config, 10);
     let plans = PreRaceStrategist::plan_grid(
         difficulty,
         track,
@@ -154,7 +164,13 @@ fn run_soak_scenario(
     println!(
         "SOAK [{label:24}] avg_spd={avg_speed:5.2} m/s max_dist={max_dist:6.1} m avg_pen={avg_pen_sec:4.2}s warn={total_warnings:2} pits={total_pits:2} saw_dry={saw_dry} saw_wet={saw_wet}"
     );
-    (world.state_hash(), standings, avg_speed, avg_pen_sec, total_warnings)
+    (
+        world.state_hash(),
+        standings,
+        avg_speed,
+        avg_pen_sec,
+        total_warnings,
+    )
 }
 
 #[test]
@@ -219,22 +235,17 @@ fn tc03_full_20_car_ai_soak_matrix_and_determinism() {
         ),
     ];
 
+    let ctx = SoakContext {
+        track: &track,
+        roster: &roster,
+        policy: &policy,
+        surrogate: &surrogate,
+    };
     let soak_ticks = if cfg!(debug_assertions) { 120 } else { 600 };
     for diff in [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard] {
         for (name, mode, wcfg, seed) in &scenarios {
             let label = format!("{diff:?}_{name}");
-            let _ = run_soak_scenario(
-                &label,
-                &track,
-                &roster,
-                &policy,
-                &surrogate,
-                diff,
-                *mode,
-                *wcfg,
-                *seed,
-                soak_ticks,
-            );
+            let _ = run_soak_scenario(&label, &ctx, diff, *mode, *wcfg, *seed, soak_ticks);
         }
     }
 
@@ -242,10 +253,7 @@ fn tc03_full_20_car_ai_soak_matrix_and_determinism() {
     let det_ticks = if cfg!(debug_assertions) { 180 } else { 1200 };
     let (h1, s1, _, _, _) = run_soak_scenario(
         "Det_Run_A",
-        &track,
-        &roster,
-        &policy,
-        &surrogate,
+        &ctx,
         Difficulty::Hard,
         GameMode::Career,
         WeatherConfig::CareerAuto,
@@ -254,10 +262,7 @@ fn tc03_full_20_car_ai_soak_matrix_and_determinism() {
     );
     let (h2, s2, _, _, _) = run_soak_scenario(
         "Det_Run_B",
-        &track,
-        &roster,
-        &policy,
-        &surrogate,
+        &ctx,
         Difficulty::Hard,
         GameMode::Career,
         WeatherConfig::CareerAuto,
@@ -347,7 +352,9 @@ fn tc03_full_20_car_ai_soak_matrix_and_determinism() {
         let wear = 1.0 - w.cars()[0].vehicle.tyres.remaining_life();
         let temp = w.cars()[0].vehicle.tyres.temp_c;
         style_stats[idx] = (avg_s, wear, temp);
-        println!("STYLE_COMPARE [{label:22}] avg_spd={avg_s:5.2} m/s wear={wear:.4} temp={temp:6.2} C");
+        println!(
+            "STYLE_COMPARE [{label:22}] avg_spd={avg_s:5.2} m/s wear={wear:.4} temp={temp:6.2} C"
+        );
     }
     assert!(
         (style_stats[1].0 - style_stats[0].0).abs() > 0.5
@@ -410,7 +417,11 @@ fn tc03_full_20_car_ai_soak_matrix_and_determinism() {
                 let mut pitted_wet = false;
                 for lap in 1..=10_u16 {
                     let wet = has_rain && lap >= 3;
-                    if wet && lap >= 3 + d_cfg.reaction_delay_laps as u16 && !pitted_wet && compound.is_dry_slick() {
+                    if wet
+                        && lap >= 3 + d_cfg.reaction_delay_laps as u16
+                        && !pitted_wet
+                        && compound.is_dry_slick()
+                    {
                         sec += track.pit_loss_sec as f64;
                         compound = TyreCompound::Intermediate;
                         wear = 0.0;

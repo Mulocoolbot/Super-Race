@@ -50,7 +50,13 @@ pub fn encode_surrogate_features(
         TyreCompound::FullWet => 4,
     };
     feat[comp_idx] = 1.0;
-    let unit = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let unit = |v: f32| {
+        if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
     feat[5] = unit(track_temp_c / 65.0);
     feat[6] = unit(track_wetness);
     feat[7] = unit(initial_wear);

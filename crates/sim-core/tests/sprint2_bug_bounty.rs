@@ -7,9 +7,8 @@ use sim_core::{
     compute_canonical_payload_sha256, DenseLayer, Difficulty, DriverPolicy, DriverScratch,
     GameMode, LapPreset, ModelFile, PreRaceStrategist, PreRaceStrategy, RaceEngineer,
     RosterManager, SessionConfig, SimError, SimWorld, SurrogateModel, SurrogateScratch,
-    TacticalDirective, TyreCompound, WeatherCondition, WeatherConfig, WeatherPreset,
-    WeatherState, ACT_DIM, MODEL_SCHEMA_VERSION, NUM_CARS, OBS_DIM, SURROGATE_IN_DIM,
-    SURROGATE_OUT_DIM,
+    TacticalDirective, TyreCompound, WeatherCondition, WeatherConfig, WeatherPreset, WeatherState,
+    ACT_DIM, MODEL_SCHEMA_VERSION, NUM_CARS, OBS_DIM, SURROGATE_IN_DIM, SURROGATE_OUT_DIM,
 };
 
 fn build_valid_model_file(
@@ -64,7 +63,13 @@ fn check_negative_cases(is_driver: bool) {
     let (mtype, act, indim, hw, outdim) = if is_driver {
         ("driver_policy", "tanh", OBS_DIM, 16, ACT_DIM)
     } else {
-        ("surrogate_model", "relu", SURROGATE_IN_DIM, 16, SURROGATE_OUT_DIM)
+        (
+            "surrogate_model",
+            "relu",
+            SURROGATE_IN_DIM,
+            16,
+            SURROGATE_OUT_DIM,
+        )
     };
     let load_path = |p: &Path| {
         if is_driver {
@@ -125,7 +130,11 @@ fn check_negative_cases(is_driver: bool) {
     // 6. NaN / Inf in weights, bias, in_mean (injected into serialized JSON string)
     for bad_token in ["NaN", "Infinity", "-Infinity"] {
         let mut s = serde_json::to_string(&base).unwrap();
-        s = s.replacen("\"weights\":[[0.01", &format!("\"weights\":[[{bad_token}"), 1);
+        s = s.replacen(
+            "\"weights\":[[0.01",
+            &format!("\"weights\":[[{bad_token}"),
+            1,
+        );
         assert!(load_str(&s).is_err(), "{mtype} accepted {bad_token} weight");
 
         let mut s_b = serde_json::to_string(&base).unwrap();
@@ -134,7 +143,10 @@ fn check_negative_cases(is_driver: bool) {
 
         let mut s_m = serde_json::to_string(&base).unwrap();
         s_m = s_m.replacen("\"in_mean\":[0.0", &format!("\"in_mean\":[{bad_token}"), 1);
-        assert!(load_str(&s_m).is_err(), "{mtype} accepted {bad_token} in_mean");
+        assert!(
+            load_str(&s_m).is_err(),
+            "{mtype} accepted {bad_token} in_mean"
+        );
     }
 
     // 7. Zero, negative, and subnormal (1e-40 -> reciprocal Inf!) in_std
@@ -177,8 +189,9 @@ fn repro_cat3_step_ai_preserves_player_auto_directive() {
         .expect("root");
     let policy = DriverPolicy::load_from_path(&root.join("assets/models/driver_policy.json"))
         .expect("load driver_policy");
-    let surrogate = SurrogateModel::load_from_path(&root.join("assets/models/surrogate_model.json"))
-        .expect("load surrogate_model");
+    let surrogate =
+        SurrogateModel::load_from_path(&root.join("assets/models/surrogate_model.json"))
+            .expect("load surrogate_model");
 
     let track = load_monza_track();
     let roster = RosterManager::default_f1_roster()
@@ -259,8 +272,9 @@ fn audit_cat3_difficulty_easy_medium_hard_across_six_seeds() {
         .expect("crates")
         .parent()
         .expect("root");
-    let surrogate = SurrogateModel::load_from_path(&root.join("assets/models/surrogate_model.json"))
-        .expect("load surrogate_model");
+    let surrogate =
+        SurrogateModel::load_from_path(&root.join("assets/models/surrogate_model.json"))
+            .expect("load surrogate_model");
     let track = load_monza_track();
     let roster = RosterManager::default_f1_roster()
         .resolve_grid(None, None)
@@ -283,12 +297,8 @@ fn audit_cat3_difficulty_easy_medium_hard_across_six_seeds() {
     let mut rain_total = 0_usize;
 
     for (seed, track_temp_c, has_rain) in scenarios {
-        let mut weather = WeatherState::from_climate(
-            seed,
-            track.climate_profile,
-            WeatherConfig::CareerAuto,
-            10,
-        );
+        let mut weather =
+            WeatherState::from_climate(seed, track.climate_profile, WeatherConfig::CareerAuto, 10);
         if has_rain {
             // Start dry with rain arriving on laps 2-5 so radar_horizon_laps=1 (Easy)
             // vs 3 (Medium) vs 5 (Hard) is exercised authentically.
@@ -363,7 +373,11 @@ fn audit_cat3_difficulty_easy_medium_hard_across_six_seeds() {
                 let mut reacted_to_rain = false;
                 for lap in 1..=10_u16 {
                     let lap_wet = if has_rain && lap >= 3 { 0.55 } else { 0.0 };
-                    if has_rain && lap >= 3 + d_cfg.reaction_delay_laps as u16 && !reacted_to_rain && compound.is_dry_slick() {
+                    if has_rain
+                        && lap >= 3 + d_cfg.reaction_delay_laps as u16
+                        && !reacted_to_rain
+                        && compound.is_dry_slick()
+                    {
                         race_sec += track.pit_loss_sec as f64;
                         compound = TyreCompound::Intermediate;
                         wear = 0.0;
@@ -390,11 +404,12 @@ fn audit_cat3_difficulty_easy_medium_hard_across_six_seeds() {
                         lap_s += ((wear - spec.cliff_wear_threshold) * 18.0).powi(2);
                     }
                     race_sec += lap_s as f64;
-                    let hot_mult = if !has_rain && track_temp_c > 45.0 && compound == TyreCompound::Soft {
-                        1.8
-                    } else {
-                        1.0
-                    };
+                    let hot_mult =
+                        if !has_rain && track_temp_c > 45.0 && compound == TyreCompound::Soft {
+                            1.8
+                        } else {
+                            1.0
+                        };
                     wear = (wear + 0.095 * (spec.wear_rate_per_m / 5.0e-6) * hot_mult).min(1.0);
                 }
                 avg_time[d_idx] += race_sec / (NUM_CARS as f64 * scenarios.len() as f64);
@@ -430,8 +445,9 @@ fn audit_cat4_full_20_car_ai_bit_exact_determinism() {
         .expect("root");
     let policy = DriverPolicy::load_from_path(&root.join("assets/models/driver_policy.json"))
         .expect("load driver_policy");
-    let surrogate = SurrogateModel::load_from_path(&root.join("assets/models/surrogate_model.json"))
-        .expect("load surrogate_model");
+    let surrogate =
+        SurrogateModel::load_from_path(&root.join("assets/models/surrogate_model.json"))
+            .expect("load surrogate_model");
     let track = load_monza_track();
     let roster = RosterManager::default_f1_roster()
         .resolve_grid(Some(0), None)
@@ -500,8 +516,14 @@ fn audit_cat4_full_20_car_ai_bit_exact_determinism() {
 
     let (hash_a, pos_a) = run_once(20260420);
     let (hash_b, pos_b) = run_once(20260420);
-    assert_eq!(hash_a, hash_b, "state_hash diverged between identical AI runs");
-    assert_eq!(pos_a, pos_b, "final standings diverged between identical AI runs");
+    assert_eq!(
+        hash_a, hash_b,
+        "state_hash diverged between identical AI runs"
+    );
+    assert_eq!(
+        pos_a, pos_b,
+        "final standings diverged between identical AI runs"
+    );
 }
 
 #[test]
