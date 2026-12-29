@@ -46,36 +46,70 @@ Dokumen ini mengunci urutan eksekusi, batas deliverable, Definition of Done (DoD
   - Inferensi Rust murni untuk seluruh 20 mobil terukur `< 1 ms/frame` pada mode `--release`.
   - Laporan hasil pelatihan (kurva reward, waktu lap rata-rata, variasi arketipe pembalap) tersimpan tanpa memasukkan checkpoint mentah besar ke Git.
 
-## Sprint 3 — Blender CLI Asset Pipeline (`assets_pipeline/`) & Klien 3D Bevy Trackmania (Monza)
+## Sprint 3 — Bevy 3D PBR Client, On-View Rendering, Crash Visuals, Settings/i18n & Blender CLI
 
-- **Cakupan**: Pembuatan skrip otomasi Blender CLI (`bpy`) untuk Sirkuit Monza 4 lapis (DEM, OSM, hero landmarks, instancing/LOD) serta aset mobil F1 modular breakable dengan **10 tekstur livery tim** dari `assets/roster.json` (lebih hemat VRAM dibanding livery individu per mobil) dikombinasikan dengan `car_number` dan warna T-Cam (`#111111` / `#E8FF00`), budget poligon LOD0 ketat **20.000–30.000 tris per mobil**, **4 mode kamera pemain** (`Broadcast / Cinematic`, `3rd Person Wide POV`, `3rd Person Mid POV`, `1st Person POV`), starting lights, LED marshal, dan pembatas lintasan sesuai konvensi node `.glb`. Implementasi `crates/super-race-client` berbasis Bevy ECS + Avian3D/Rapier3D (visual destruction), resolver path aset macOS `current_exe()`, efek spray hujan, dan drying line visual.
+- **Cakupan**:
+  - **Kontrak Telemetri Tabrakan Zero-Heap** (`crates/sim-core/src/telemetry/crash.rs`, `#[repr(C)] Copy`, ~6,8 KB): `FixedBuf<T, N>`, `ImpactTelemetry` (20 mobil), `DamageEvent` (16/tick), `PartRepairEvent` (8/tick), `TrackHazard` (64 aktif), `MarshalTask` (16 aktif), `CrashTelemetrySnapshot`, pola *Double-Buffer In-Place* (`SimFrameBridge`), serta *basic collision hook*.
+  - **Trackmania PBR di `crates/super-race-client`** (target 60 FPS macOS Metal, `render_scale 0.80`, di bawah 250 *draw calls*): *Dynamic Asphalt* via `MaterialExtension<StandardMaterial>` (vertex color `Color` RGBA: `R` *racing/drying line*, `G` *puddle basin*, `B` *edge wear*, `A` *macro variation*), *Dual-Cubemap IBL* (tanpa SSR berat), `Tonemapping::AcesFitted`, `Bloom::NATURAL` (`prefilter.threshold = 1.25`), 3 *shadow cascades*, *contact shadow quad*, serta buffer tunggal pra-alokasi untuk *Rain Spray* (1.600 *quad* + *proximity fade*), *Skidmarks* (4.000 *ring buffer*), *Glowing Brake Discs* HDR, dan *Floor Sparks*.
+  - **On-View Rendering & Tiered Draw Distance**: pemisahan data-visual (`VisualHistoryStore`: 4.000 *skidmark* + 512 `DebrisRecord` + `sector_index` per *chunk* 200 m), suspend CPU+GPU di luar POV (tetap di VRAM untuk *hard cut* instan), rasio *draw distance* bertingkat (`Near 250 m / Mid 450 m / Far 700 m`; Props/Debris/Crowd `0.45×`, Env `0.75×`, Mobil/Aspal `1.00×`), `DistanceFog` linear (`65%–98%`), dan `DepthOfField` mode `Gaussian`.
+  - **4 Mode Kamera (Single-Camera Virtual Rig)**: `Broadcast` (`TracksidePan`, `Helicopter`, `OnboardTCam`, `NoseCam` + `HeuristicDirectorStub`), `3rd Person Wide`, `3rd Person Mid`, dan `1st Person Kokpit` (pegas *2nd-order* G-force 3 sumbu + *hard clamp* kokpit, *look-to-apex*, transparansi opsional `HALO_CenterPillar`, histeresis `DRIVER_Head`), dengan transisi *Local-Space Quintic Smootherstep* (`0.38 s`) antar POV mobil sama dan *Hard Cut* untuk sudut jauh.
+  - **Efek Tabrakan Ala BeamNG & Visual Track Marshal**: *blendshape* deformasi, kemiringan *camber/toe*, *puncture wobble*, asap *coolant/oil*, geseran *Tecpro*, *Lightweight 6-DoF Debris Solver* + PBD *FIA Wheel Tether* (`1.05 m`), *Two-Speed Settlement* (*In-View* 60 Hz vs *Off-View* `fast_forward_settle`), *3-Layer Impact SFX*, dan karakter 3D *Track Marshal* (4 klip animasi + `carrying_slot`).
+  - **Home Screen, Settings & i18n Anti-Hardcode**: persistensi atomik `~/Library/Application Support/SuperRace/settings.json` (`Graphics`, `Sounds`, `Language`, batas 64 KB, sanitasi `is_finite`, pemulihan korup, penerapan real-time 1 *frame* via `SettingsApplied`), kamus `assets/locales/{id,en}.json`, komponen `LocalizedText { key, args }` tanpa *hardcode string*, dan uji paritas 100% kunci + *placeholder*.
+  - **Blender CLI Pipeline (`assets_pipeline/`)**: orkestrator `build_all_assets.py` (Blender `--background --factory-startup`) untuk 8 kategori `.glb` (`track_monza`, `car_f1_modular` + 10 *livery* dari `roster.json`, `driver_f1` + `MARSHAL_Rig`, `podium_gp`, `trophy_gp`, `crowd_pack` GPU instanced, `props_race_pack`, `pit_and_debris`) + `qa_validator.py` dan `asset_manifest.json` (SHA-256).
 - **Definition of Done**:
-  - Seluruh `.glb` hasil ekspor lolos pemeriksaan nama node wajib (`WHEEL_FL`, `WHEEL_FR`, `WHEEL_RL`, `WHEEL_RR`, `BREAKABLE_Wing_Front`, `BREAKABLE_Wing_Rear`, `DRS_Flap`, `COLLIDER_Barrier`, `LIGHT_Start_01..05`, `LED_Marshal_Sector1..3`).
-  - `cargo run --release -p super-race-client` menampilkan balapan 20 mobil RL di Monza pada target 60 FPS (LOD0 20.000–30.000 tris/mobil) dengan animasi roda, steering, bukaan DRS, dan sayap lepas rigid-body saat tabrakan.
-  - Resolver path aset terverifikasi bekerja lewat `SUPER_RACE_ASSETS_DIR`, mode bundle `.app/Contents/Resources/assets`, dan fallback `./assets`.
+  - `CrashTelemetrySnapshot` terbukti *zero-heap* (`#[repr(C)] Copy`, ~6,8 KB), bebas alokasi di hot loop, dan terhubung ke klien melalui `SimFrameBridge` (*Double-Buffer In-Place*).
+  - `cargo run --release -p super-race-client` menjalankan 20 mobil RL di Monza pada 60 FPS macOS Metal (`render_scale 0.80`, di bawah 250 *draw calls*) dengan *Dynamic Asphalt*, *Dual-Cubemap IBL*, *On-View Rendering*, *tiered draw distance*, `DistanceFog` linear, `DepthOfField` `Gaussian`, dan 4 mode kamera aktif.
+  - Efek tabrakan ala BeamNG (*blendshape*, *camber/toe*, *puncture wobble*, *6-DoF debris* + *wheel tether* `1.05 m`, *Two-Speed Settlement*, *3-Layer Impact SFX*) dan karakter 3D *Track Marshal* (4 klip animasi + `carrying_slot`) terverifikasi tanpa stutter.
+  - Persistensi atomik `settings.json` (batas 64 KB, sanitasi `is_finite`, pemulihan korup, `SettingsApplied` 1 *frame*) dan uji paritas 100% kunci + *placeholder* `assets/locales/{id,en}.json` lulus tanpa *hardcode string*.
+  - Seluruh 8 `.glb` lolos `qa_validator.py`, tercatat di `asset_manifest.json` (SHA-256), dan resolver path aset terverifikasi via `SUPER_RACE_ASSETS_DIR`, mode bundle `.app/Contents/Resources/assets`, dan fallback `./assets`.
 
-## Sprint 4 — Regulasi Race Control Penuh & Race Engineer AI
+## Sprint 4 — Authoritative BeamNG-Style Crash Effects, `TrackHazard`, Multi-Circuit & Full F1 Rules
 
-- **Cakupan**: Penyelesaian seluruh alur akhir pekan F1: Practice (opsional / fast-forward), Qualifying resmi F1 Q1 (`20 -> 15`, gugur 5), Q2 (`15 -> 10`, gugur 5), Q3 (`10 -> Pole`, termasuk opsi *broadcast* 1-by-1 shootout), kewajiban 2 kompon kering (gugur otomatis di trek basah), Track Limits lengkap (peringatan -> hitam-putih ke-3 -> penalti `+5 detik` ke-4+), Local Yellow, Blue Flag (*backmarker* `<= 1.2 detik`), VSC delta, Safety Car fisik, 10 `PitBox` dengan *double-stack pit stop*, Red Flag (pit repair/ganti ban + restart + skala poin jarak terpotong), serta implementasi model keputusan Race Engineer AI berbasis prakiraan cuaca probabilistik 3–5 lap.
+- **Cakupan**:
+  - **Fisika Tabrakan Otoritatif di `sim-core`**: penyerapan energi (penurunan restitusi saat karbon patah), torsi titik kontak 3D, *wheel-to-wheel launch impulse*, dan *14-Zone Stress Propagation* (suspensi bengkok, *downforce* hilang asimetris, radiator/oli bocor, *slow puncture/blowout*, DNF *wheel tether*).
+  - **Authoritative `TrackHazard` & Marshal FSM**: `TrackHazard` (*it affects others*: *puncture* dari `SharpCarbonField`, kerusakan sekunder + *secondary deflection* dari `DetachedWingOrBody`), *Race Control Marshal FSM* (`Local Yellow` → `VSC` → `Safety Car` → `Red Flag`), plus 4 fitur observasi *hazard* & status kerusakan mobil untuk AI.
+  - **Multi-Circuit, Regulasi F1 Penuh, Safety Shield & UI**: kalender 6–8 sirkuit F1 berkarakter kontras, `ProceduralTrackGenerator` ber-seed di `sim-core`, regulasi F1 penuh (`Practice`, `Q1–Q3`, `VSC/SC`, `Red/Blue Flag`, *pit stop* ganti hidung, Track Limits, kewajiban 2 kompon kering yang gugur otomatis di trek basah, 10 `PitBox` dengan *double-stack*, skala poin jarak terpotong Red Flag), **Deterministic Safety & Rule Shield** di Rust, serta UI penuh Quick Race & Career Mode (100% `LocalizedText`).
 - **Definition of Done**:
-  - Seluruh skenario regulasi Race Control terverifikasi melalui integration test otomatis deterministik di `sim-core`.
-  - Race Engineer AI mampu memicu strategi pit stop berbeda (undercut/overcut dan peralihan `Soft`/`Medium`/`Hard`/`Intermediate`/`FullWet`) ketika simulasi cuaca bertransisi dari kering ke hujan maupun kembali kering.
-  - Klasemen pembalap dan konstruktor terhitung tepat untuk skenario balapan penuh maupun Red Flag terpotong (`<25%`, `25–50%`, `50–75%`, `>=75%`).
+  - Integration test deterministik di `sim-core` memverifikasi penyerapan energi, torsi kontak 3D, *14-Zone Stress Propagation*, efek sekunder `TrackHazard`, dan transisi *Race Control Marshal FSM*.
+  - Seluruh regulasi F1 (`Practice`, `Q1–Q3`, `VSC/SC`, `Red/Blue Flag`, *pit stop* ganti hidung, Track Limits, kewajiban 2 kompon kering, *double-stack*, skala poin `<25%`, `25–50%`, `50–75%`, `>=75%`) dan **Deterministic Safety & Rule Shield** lulus uji deterministik.
+  - `ProceduralTrackGenerator` menghasilkan 6–8 sirkuit valid tanpa overlap grid/pit box, dan seluruh UI Quick Race serta Career Mode menggunakan `LocalizedText` tanpa *hardcode string*.
 
-## Sprint 5 — AI TV Director, Duo Komentator AI, Audio Worker & HUD Telemetri F1
+## Sprint 4.5 — Master AI Training (Dual Co-Evolution Unbounded Mastery Loop)
 
-- **Cakupan**: Pelatihan AI TV Director dari replay telemetri dengan predictive lookahead reward 3–5 detik dan penalti anti-jitter, integrasi kamera otomatis di `super-race-client`, pipeline Duo Komentator AI (fine-tuned SLM 0.5B–1.5B LoRA + Hype & Interruption Classifier + Piper/Kokoro ONNX TTS) di background thread + audio playback worker lock-free, HUD telemetri F1 minimalis tanpa clutter (tower timing live, badge bendera, radar cuaca, telemetri ban/DRS), serta **UI menu Quick Race, Career Mode, Character Editor, Pre-Race Strategy Menu bergaya MotoGP, dan *save state* musim**.
+- **Cakupan**:
+  - **Pelatihan Bersama Tanpa Batas Generasi**: ko-evolusi **AI Racer + AI Strategist** menggunakan loop `while not certified` (mendukung *chunked auto-resume* lokal dan Kaggle CLI) hingga mencapai **100% Zero Dumb Mistakes** pada **3 batch seed acak beruntun**.
+  - **Prinsip *"What to Take & What to Don't"***: *Champion Preservation*, *Hard Discard Rollback*, *State-Masked Golden Anchor* ($\beta_{\text{KL}}(s) = 0$ di sektor gagal & zona transisi), *Boundary Re-Projection & Golden Eviction* lintas sektor (Racer) dan lintas stint (Strategist), *Targeted State-Reset Relearning* (3–5 detik sebelum error), *Wounded-Car & Hazard Avoidance Curriculum*, *Auto-Refit Surrogate*, *Multi-Candidate Policy/Regime Distillation*, serta kalibrasi `Medium`/`Easy` di atas `Hard` matang dan *Legal Strategy Validator*.
 - **Definition of Done**:
-  - AI TV Director tidak menghasilkan pergantian kamera osilatif (rasio cut per menit berada di batas nyaman siaran) dan menangkap kejadian overtake/insiden dari replay uji.
-  - Duo Komentator AI menghasilkan dialog kontekstual dua persona dengan interupsi hype pada momen kritis tanpa menyebabkan drop frame di bawah 60 FPS pada Bevy main thread.
-  - HUD menampilkan seluruh status regulasi, interval, kompon ban, dan penalti secara jelas dan bebas emoji dekoratif atau label redundan.
+  - Sertifikasi tercatat dengan 0 *dumb mistakes* pada 3 batch seed acak beruntun di seluruh skenario sirkuit, cuaca, kerusakan mobil, dan *hazard*.
+  - Bobot final `driver_policy.json`, `surrogate_model.json`, dan `strategist_policy.json` (beserta kalibrasi `Medium`/`Easy`) diekspor terverifikasi dan lulus 100% *Legal Strategy Validator*.
+  - Inferensi Rust murni untuk seluruh grid 20 mobil dan keputusan strategi tetap di bawah `1 ms/frame` pada mode `--release`.
+
+## Sprint 5 — Broadcast ML (Exhaustive Combinatorial Dataset), AI TV Director & Duo Komentator AI
+
+- **Cakupan**:
+  - **`Semantic Physics Event Feed`**: implementasi `broadcast/event_feed.rs` berisi 18 `PhysicsEventKind` prioritas 1–4, *coalescing* `0.45 s`, dan *Hybrid Hype Classifier*.
+  - **Exhaustive Combinatorial Dataset**: dataset **tanpa batas atas statis** berbasis *Exhaustive Combinatorial State-Space Coverage* (~185k–260k sel skenario valid pasca-pruning) melalui *Organic Replay Harvest* Sprint 4.5 + *Coverage Matrix Tracker* + *Combinatorial Counterfactual Synthesizer* (`py-bridge`) + `grounding_verifier.py` untuk menghasilkan 200k–400k+ pasangan JSONL bilingual (`id`/`en`) dan 12M–30M+ langkah *lookahead* TV Director.
+  - **Predictive Lookahead AI TV Director & Duo Komentator AI**: AI TV Director berbasis MLP `[128, 128]` Rust (jendela *lookahead* 4 detik, kesesuaian sudut kamera, *Comms Sync*, *anti-whiplash* 3 s, *anti-sector-thrashing*) menggantikan `HeuristicDirectorStub` pada `CameraRig.director_cmd`; Duo Komentator AI (`0.5B–1.5B` LoRA `id`/`en` GGUF + Piper/Kokoro ONNX TTS sinkron `UserSettings`) di background worker + audio playback worker lock-free, serta HUD telemetri F1 minimalis tanpa clutter (100% `LocalizedText`).
+- **Definition of Done**:
+  - `grounding_verifier.py` dan *Coverage Matrix Tracker* memvalidasi cakupan sel skenario valid (200k–400k+ pasangan JSONL bilingual `id`/`en`, 12M–30M+ langkah *lookahead* TV Director) tanpa pelanggaran fakta fisika.
+  - AI TV Director lolos metrik *anti-whiplash* 3 s, *anti-sector-thrashing*, kesesuaian sudut kamera, dan *Comms Sync* saat memproses replay uji dan balapan live.
+  - Duo Komentator AI (`id`/`en`) sinkron `UserSettings` tanpa menjatuhkan Bevy main thread di bawah 60 FPS; HUD menampilkan seluruh status regulasi, interval, ban, dan penalti secara bersih bebas emoji dekoratif atau *hardcode string*.
 
 ## Sprint 6 — Ekspansi Sirkuit, Podium/Driver Rig, QA End-to-End & Packaging macOS
 
 - **Cakupan**: Ekspansi pipeline 4 lapis untuk **Red Bull Ring** dan **Suzuka**, penyelesaian driver hybrid rig (IK kokpit + full humanoid podium), piala dan emitter partikel sampanye, penonton GPU instanced dengan vertex shader sorak-sorai, optimasi memori/frame-time, uji soak end-to-end 1 musim penuh, serta packaging distribusi `SuperRace.app` (`cargo-bundle`) dan `SuperRace.dmg` (`hdiutil` atau `create-dmg`).
+- **Catatan Sinkronisasi Bundling macOS**: Seluruh artefak final berikut wajib ikut dibundel ke dalam `SuperRace.app/Contents/Resources/assets/`:
+  - `driver_policy.json`
+  - `surrogate_model.json`
+  - `strategist_policy.json`
+  - `tv_director.json`
+  - Model GGUF komentator (`0.5B–1.5B` LoRA `id`/`en`)
+  - Model ONNX TTS `id`/`en` (Piper/Kokoro)
+  - 8 berkas `.glb` (`track_monza`, `car_f1_modular`, `driver_f1`, `podium_gp`, `trophy_gp`, `crowd_pack`, `props_race_pack`, `pit_and_debris`) + `asset_manifest.json` (SHA-256)
+  - `assets/locales/{id,en}.json`
 - **Definition of Done**:
-  - Ketiga sirkuit (Monza, Red Bull Ring, Suzuka) dapat dimainkan penuh dari Qualifying hingga selebrasi Podium tanpa error aset atau crash.
-  - Seluruh bobot model AI dan aset termuat bersih dari dalam `SuperRace.app/Contents/Resources/assets` di direktori terisolasi di luar workspace.
+  - Seluruh sirkuit kalender (minimal Monza, Red Bull Ring, Suzuka, hingga ekspansi Sprint 4) dapat dimainkan penuh dari Qualifying hingga selebrasi Podium tanpa error aset atau crash.
+  - Seluruh bobot model AI, berkas lokalisasi, 8 `.glb`, dan `asset_manifest.json` termuat bersih serta lulus verifikasi checksum SHA-256 dari dalam `SuperRace.app/Contents/Resources/assets` di direktori terisolasi di luar workspace.
   - Berkas `.dmg` lolos verifikasi buka/jalankan pada macOS Apple Silicon dengan performa stabil dan laporan QA end-to-end lengkap.
 
 ## Template Baku Sprint Handoff Summary

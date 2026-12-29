@@ -196,3 +196,143 @@ Struktur runtime yang diharapkan di bawah root `assets/`:
 | `assets/models/rl/` | Direktori cadangan arsip/varian model RL multi-sirkuit bila diperluas pada sprint berikutnya. |
 | `assets/models/director/` | Bobot model AI TV Director dan konfigurasi anti-jitter. |
 | `assets/models/commentary/` | Bobot SLM 0.5B–1.5B LoRA terkuantisasi, Hype Classifier, dan suara Piper/Kokoro ONNX TTS. |
+| `assets/models/3d/` | 8 berkas `.glb` hasil pipeline Blender CLI (`track_monza`, `car_f1_modular`, `driver_f1`, `podium_gp`, `trophy_gp`, `crowd_pack`, `props_race_pack`, `pit_and_debris`) beserta `asset_manifest.json` (SHA-256). |
+| `assets/models/strategy/` | Bobot final `strategist_policy.json` hasil ko-evolusi Sprint 4.5 dan parameter kalibrasi `Medium`/`Easy`. |
+| `assets/locales/` | Kamus lokalisasi `id.json` dan `en.json` untuk sistem i18n reaktif (`LocalizationStore` + `LocalizedText`). |
+
+## 5. One-Way Authoritative Crash Boundary
+
+Arsitektur tabrakan dan kerusakan memisahkan fisika deterministik di `sim-core` dari efek visual/audio di Bevy melalui batas data satu arah (*zero-heap*):
+
+```text
+SimWorld (60 Hz / 240 Hz sub-step)
+  └─> CrashTelemetrySnapshot (#[repr(C)] Copy, ~6,8 KB, zero-heap)
+        └─> SimFrameBridge (Double-Buffer In-Place)
+              ├─> Bevy Crash Visuals (blendshape, camber/toe, puncture wobble, asap, Tecpro)
+              ├─> Two-Speed Debris Settlement (In-View 60 Hz / Off-View fast_forward_settle)
+              ├─> Track Marshal 3D Visuals (4 klip animasi + carrying_slot)
+              └─> 3-Layer Impact SFX (Audio Playback Worker)
+```
+
+### 5.1 Kontrak Fixed-Size (`crates/sim-core/src/telemetry/crash.rs`)
+
+| Tipe | Kapasitas | Peran |
+| --- | --- | --- |
+| `FixedBuf<T, N>` | Generik tetap `N` | Buffer *stack-allocated* `#[repr(C)] Copy` tanpa alokasi heap di hot loop. |
+| `ImpactTelemetry` | 20 mobil | Vektor impuls, lokasi kontak, energi serapan, dan metrik tabrakan per mobil. |
+| `DamageEvent` | 16 / tick | Kejadian kerusakan diskret untuk memicu serpihan, deformasi, dan audio tabrakan. |
+| `PartRepairEvent` | 8 / tick | Kejadian perbaikan komponen (misalnya ganti hidung di pit lane). |
+| `TrackHazard` | 64 aktif | Bahaya aktif di lintasan (`SharpCarbonField`, `DetachedWingOrBody`, dsb.). |
+| `MarshalTask` | 16 aktif | Penugasan pembersihan *hazard* dan jalur gerak karakter *Track Marshal*. |
+| `CrashTelemetrySnapshot` | ~6,8 KB total | Agregat satu tick yang disalin *in-place* ke buffer belakang `SimFrameBridge`. |
+
+### 5.2 Pemisahan Otoritas Sprint 3 vs Sprint 4
+
+1. **Sprint 3 (Konsumen Visual + Hook Dasar)**: `sim-core` menyediakan kontrak `CrashTelemetrySnapshot` dan *basic collision hook*. Klien Bevy bertindak murni sebagai konsumen satu arah: *blendshape* deformasi, kemiringan *camber/toe*, *puncture wobble*, asap *coolant/oil*, geseran *Tecpro*, *Lightweight 6-DoF Debris Solver* + PBD *FIA Wheel Tether* (`1.05 m`), *Two-Speed Settlement* (*In-View* 60 Hz vs *Off-View* `fast_forward_settle`), *3-Layer Impact SFX*, dan karakter 3D *Track Marshal* (4 klip animasi + `carrying_slot`).
+2. **Sprint 4 (Fisika Tabrakan Otoritatif)**: Otoritas penuh dipusatkan di `sim-core` — penyerapan energi (penurunan restitusi saat karbon patah), torsi titik kontak 3D, *wheel-to-wheel launch impulse*, *14-Zone Stress Propagation* (suspensi bengkok, *downforce* hilang asimetris, radiator/oli bocor, *slow puncture/blowout*, DNF *wheel tether*), efek sekunder `TrackHazard` (*puncture* dari `SharpCarbonField`, kerusakan sekunder + *secondary deflection* dari `DetachedWingOrBody`), *Race Control Marshal FSM* (`Local Yellow` → `VSC` → `Safety Car` → `Red Flag`), dan 4 fitur observasi *hazard* & status kerusakan mobil untuk AI.
+
+## 6. On-View Rendering Pipeline & Trackmania PBR
+
+Klien `crates/super-race-client` menargetkan 60 FPS stabil pada macOS Metal (`render_scale 0.80`, di bawah 250 *draw calls*) dengan memisahkan penyimpanan riwayat visual dari siklus render aktif.
+
+### 6.1 Pemisahan Data-Visual & Culling
+
+- **`TrackSectorChunk` (200 m)**: Geometri lintasan, props, penonton, dan efek permukaan dipartisi menjadi *chunk* sepanjang `200 m` yang masing-masing membawa `sector_index`.
+- **`VisualHistoryStore`**: Menyimpan riwayat persisten di luar scene graph aktif — `4.000` entri *skidmark* (*ring buffer*), `512` `DebrisRecord`, dan pemetaan `sector_index` per *chunk* `200 m`.
+- **`OnViewCullable`**: Entitas di luar POV aktif disuspend dari pembaruan CPU dan pengajuan *draw call* GPU, tetapi buffer/mesh tetap bertahan di VRAM agar *hard cut* kamera TV Director berlangsung instan tanpa stutter upload.
+
+### 6.2 Tiered Draw Distance & Post-Processing
+
+| Parameter | Spesifikasi |
+| --- | --- |
+| Base Draw Distance Tier | `Near: 250 m`, `Mid: 450 m`, `Far: 700 m` (dikendalikan `UserSettings.graphics`). |
+| Rasio Kelas Objek | Props / Debris / Crowd: `0.45×`, Environment: `0.75×`, Mobil / Aspal: `1.00×`. |
+| Fog & DoF | `DistanceFog` linear pada `65%–98%` jarak pandang aktif; `DepthOfField` mode `Gaussian`. |
+| Material Aspal | *Dynamic Asphalt* via `MaterialExtension<StandardMaterial>` membaca vertex color `Color` RGBA: `R` (*racing/drying line*), `G` (*puddle basin*), `B` (*edge wear*), `A` (*macro variation*). |
+| Pencahayaan & Tone | *Dual-Cubemap IBL* (tanpa SSR berat), `Tonemapping::AcesFitted`, `Bloom::NATURAL` (`prefilter.threshold = 1.25`), 3 *shadow cascades*, *contact shadow quad*. |
+| Buffer Tunggal Pra-Alokasi | *Rain Spray* (`1.600` *quad* + *proximity fade*), *Skidmarks* (`4.000` *ring buffer*), *Glowing Brake Discs* HDR, dan *Floor Sparks*. |
+
+## 7. Single-Camera Virtual Rig
+
+Seluruh sudut pandang balapan dikelola oleh satu entitas kamera virtual (`CameraRig`) untuk menjaga konsistensi post-processing, *culling*, dan biaya GPU:
+
+| Tahap Jadwal Bevy | Tanggung Jawab `CameraRig` |
+| --- | --- |
+| `FixedUpdate` (60 Hz) | Membaca snapshot `TelemetryFrame` & `CrashTelemetrySnapshot` dari `SimFrameBridge`; memperbarui `CameraRig.director_cmd`. |
+| `Update` (per render frame) | Interpolasi posisi, evaluasi pegas *2nd-order* G-force 3 sumbu + *hard clamp* kokpit, *look-to-apex*, transparansi opsional `HALO_CenterPillar`, histeresis `DRIVER_Head`, serta eksekusi culling `OnViewCullable`. |
+
+- **4 Mode Kamera**: `Broadcast` (sub-mode `TracksidePan`, `Helicopter`, `OnboardTCam`, `NoseCam`), `3rd Person Wide`, `3rd Person Mid`, dan `1st Person Kokpit`.
+- **Kebijakan Transisi**: *Local-Space Quintic Smootherstep* (`0.38 s`) untuk perpindahan antar POV pada mobil yang sama; *Hard Cut* instan untuk sudut jauh atau pergantian target mobil.
+- **Kontrak `CameraRig.director_cmd`**: Pada Sprint 3 diisi oleh `HeuristicDirectorStub`; pada Sprint 5 digantikan langsung oleh **Predictive Lookahead AI TV Director** (MLP `[128, 128]` Rust) tanpa mengubah antarmuka rig, transisi, maupun pipeline *On-View*.
+
+## 8. Settings & Reactive i18n Bus
+
+Konfigurasi pengguna dan lokalisasi berjalan melalui bus reaktif tunggal tanpa *restart* aplikasi:
+
+```text
+~/Library/Application Support/SuperRace/settings.json (atomik, <= 64 KB, sanitasi is_finite, auto-recover korup)
+  └─> Resource UserSettings { Graphics, Sounds, Language }
+        └─> Event SettingsApplied (penerapan real-time dalam 1 frame)
+              ├─> Graphics (render_scale, draw distance tier, DoF, HALO_CenterPillar)
+              ├─> Sounds (bus mixer Audio Playback Worker & level komentator)
+              ├─> Language (LocalizationStore -> assets/locales/{id,en}.json -> LocalizedText { key, args })
+              └─> Broadcast ML Runtime Sprint 5 (bahasa aktif id/en + volume TTS komentator)
+```
+
+- **Anti-Hardcode**: Seluruh teks UI (Home Screen, Settings, Quick Race, Career Mode, dan HUD) wajib memakai komponen `LocalizedText { key, args }`. Pengujian otomatis memverifikasi paritas 100% kunci dan *placeholder* antara `assets/locales/id.json` dan `assets/locales/en.json`.
+
+## 9. Blender CLI Asset Pipeline (`assets_pipeline/`)
+
+Pipeline aset menggunakan prinsip *Single Source of Truth*: skrip generator membaca parameter langsung dari data runtime (`assets/tracks/*.json` dan `assets/roster.json`) dan dieksekusi headless via `assets_pipeline/build_all_assets.py` menggunakan `blender --background --factory-startup`.
+
+```text
+assets/tracks/*.json + assets/roster.json
+  └─> assets_pipeline/build_all_assets.py (blender --background --factory-startup)
+        ├─> gen_01 .. gen_08 (8 kategori .glb + 10 livery tim)
+        └─> qa_validator.py
+              └─> asset_manifest.json (SHA-256 seluruh artefak)
+```
+
+| Skrip Generator | Keluaran `.glb` | Fokus Validasi Utama |
+| --- | --- | --- |
+| `gen_01` | `track_monza.glb` | Centerline/zona sesuai `assets/tracks/monza.json`, *vertex color* RGBA *Dynamic Asphalt*, *chunk* `200 m`. |
+| `gen_02` | `car_f1_modular.glb` | Node wajib (`WHEEL_*`, `BREAKABLE_*`, `DRS_Flap`, `HALO_CenterPillar`), 10 *livery* dari `roster.json`, LOD0 `20k–30k` tris. |
+| `gen_03` | `driver_f1.glb` | Rig pengemudi (`DRIVER_Head`) dan `MARSHAL_Rig` (4 klip animasi + `carrying_slot`). |
+| `gen_04` | `podium_gp.glb` | Struktur podium balapan dan anchor selebrasi. |
+| `gen_05` | `trophy_gp.glb` | Model piala GP dengan material PBR metalik. |
+| `gen_06` | `crowd_pack.glb` | Variasi penonton ringan untuk GPU *instancing*. |
+| `gen_07` | `props_race_pack.glb` | Starting lights, LED marshal, *Tecpro*, papan jarak pengereman, dan props tepi lintasan. |
+| `gen_08` | `pit_and_debris.glb` | Peralatan 10 `PitBox` dan potongan serpihan karbon untuk *6-DoF Debris Solver*. |
+
+## 10. Physics-Grounded Multi-Agent AI Bus (Sprint 4.5 & 5)
+
+Seluruh subsistem AI pelatihan dan siaran terhubung ke ground-truth fisika `sim-core` melalui satu bus semantik terpadu:
+
+```text
+Sprint 4: sim-core (14-Zone Stress, TrackHazard, Marshal FSM, Deterministic Safety & Rule Shield)
+  └─> Sprint 4.5: Dual Co-Evolution Unbounded Mastery Loop (AI Racer + AI Strategist)
+        ├─> Artefak final: driver_policy.json, surrogate_model.json, strategist_policy.json (+ Medium/Easy)
+        └─> Organic Replay Harvest ──┐
+                                     ▼
+        Coverage Matrix Tracker + Combinatorial Counterfactual Synthesizer (py-bridge)
+          └─> grounding_verifier.py (~185k–260k sel valid pasca-pruning)
+                ├─> 200k–400k+ pasangan JSONL bilingual (id/en) -> LoRA Komentator
+                └─> 12M–30M+ langkah lookahead -> TV Director MLP [128, 128]
+
+Runtime Sprint 5:
+TelemetryFrame + CrashTelemetrySnapshot
+  └─> broadcast/event_feed.rs (18 PhysicsEventKind prioritas 1–4, coalescing 0.45 s, Hybrid Hype Classifier)
+        ├─> Predictive Lookahead AI TV Director (MLP [128, 128] Rust, lookahead 4 s, anti-whiplash 3 s, anti-sector-thrashing)
+        │     └─> CameraRig.director_cmd (menggantikan HeuristicDirectorStub)
+        └─> Duo Komentator AI (0.5B–1.5B LoRA id/en GGUF + Piper/Kokoro ONNX TTS, Comms Sync + UserSettings)
+```
+
+### 10.1 Dual Co-Evolution Unbounded Mastery Loop (Sprint 4.5)
+
+- **Kriteria Berhenti**: Loop `while not certified` (mendukung *chunked auto-resume* lokal dan Kaggle CLI) berjalan bersama untuk **AI Racer + AI Strategist** hingga mencapai **100% Zero Dumb Mistakes** pada **3 batch seed acak beruntun**.
+- **Mekanisme *"What to Take & What to Don't"***: *Champion Preservation*, *Hard Discard Rollback*, *State-Masked Golden Anchor* ($\beta_{\text{KL}}(s) = 0$ di sektor gagal & zona transisi), *Boundary Re-Projection & Golden Eviction* lintas sektor (Racer) dan lintas stint (Strategist), *Targeted State-Reset Relearning* (3–5 detik sebelum error), *Wounded-Car & Hazard Avoidance Curriculum*, *Auto-Refit Surrogate*, *Multi-Candidate Policy/Regime Distillation*, kalibrasi `Medium`/`Easy` di atas `Hard` matang, dan *Legal Strategy Validator*.
+
+### 10.2 Broadcast ML & Sinkronisasi Bundel Final (Sprint 5 & 6)
+
+- **Dataset Tanpa Batas Atas Statis**: *Exhaustive Combinatorial State-Space Coverage* (~185k–260k sel skenario valid pasca-pruning) menggabungkan *Organic Replay Harvest*, *Coverage Matrix Tracker*, dan *Combinatorial Counterfactual Synthesizer* (`py-bridge`) yang diverifikasi oleh `grounding_verifier.py`.
+- **Bundel Final `SuperRace.app/Contents/Resources/assets/` (Sprint 6)**: `driver_policy.json`, `surrogate_model.json`, `strategist_policy.json`, `tv_director.json`, model GGUF komentator (`0.5B–1.5B` LoRA `id`/`en`), model ONNX TTS `id`/`en` (Piper/Kokoro), 8 berkas `.glb` + `asset_manifest.json` (SHA-256), serta `assets/locales/{id,en}.json`.
