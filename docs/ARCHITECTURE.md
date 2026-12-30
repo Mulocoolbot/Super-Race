@@ -311,28 +311,126 @@ Seluruh subsistem AI pelatihan dan siaran terhubung ke ground-truth fisika `sim-
 ```text
 Sprint 4: sim-core (14-Zone Stress, TrackHazard, Marshal FSM, Deterministic Safety & Rule Shield)
   └─> Sprint 4.5: Dual Co-Evolution Unbounded Mastery Loop (AI Racer + AI Strategist)
-        ├─> Artefak final: driver_policy.json, surrogate_model.json, strategist_policy.json (+ Medium/Easy)
-        └─> Organic Replay Harvest ──┐
-                                     ▼
+        ├─> Bobot produksi: driver_policy.json, surrogate_model.json,
+        │                   strategist_policy.json (+ Medium/Easy), model_manifest.json
+        └─> harvest_replays.py -> 3.600 arsip .srr + harvest_index.parquet ──┐
+                                                                             ▼
         Coverage Matrix Tracker + Combinatorial Counterfactual Synthesizer (py-bridge)
           └─> grounding_verifier.py (~185k–260k sel valid pasca-pruning)
                 ├─> 200k–400k+ pasangan JSONL bilingual (id/en) -> LoRA Komentator
-                └─> 12M–30M+ langkah lookahead -> TV Director MLP [128, 128]
+                ├─> 12M–30M+ langkah lookahead -> TV Director MLP [128, 128]
+                └─> Trigger khusus player_team_id -> AI Team Radio
 
 Runtime Sprint 5:
 TelemetryFrame + CrashTelemetrySnapshot
   └─> broadcast/event_feed.rs (18 PhysicsEventKind prioritas 1–4, coalescing 0.45 s, Hybrid Hype Classifier)
         ├─> Predictive Lookahead AI TV Director (MLP [128, 128] Rust, lookahead 4 s, anti-whiplash 3 s, anti-sector-thrashing)
         │     └─> CameraRig.director_cmd (menggantikan HeuristicDirectorStub)
-        └─> Duo Komentator AI (0.5B–1.5B LoRA id/en GGUF + Piper/Kokoro ONNX TTS, Comms Sync + UserSettings)
+        ├─> Duo Komentator AI (0.5B–1.5B LoRA id/en GGUF + Piper/Kokoro ONNX TTS, Comms Sync + UserSettings)
+        └─> AI Team Radio (khusus player_team_id, sinkron Race Engineer & UserSettings)
 ```
 
 ### 10.1 Dual Co-Evolution Unbounded Mastery Loop (Sprint 4.5)
 
-- **Kriteria Berhenti**: Loop `while not certified` (mendukung *chunked auto-resume* lokal dan Kaggle CLI) berjalan bersama untuk **AI Racer + AI Strategist** hingga mencapai **100% Zero Dumb Mistakes** pada **3 batch seed acak beruntun**.
-- **Mekanisme *"What to Take & What to Don't"***: *Champion Preservation*, *Hard Discard Rollback*, *State-Masked Golden Anchor* ($\beta_{\text{KL}}(s) = 0$ di sektor gagal & zona transisi), *Boundary Re-Projection & Golden Eviction* lintas sektor (Racer) dan lintas stint (Strategist), *Targeted State-Reset Relearning* (3–5 detik sebelum error), *Wounded-Car & Hazard Avoidance Curriculum*, *Auto-Refit Surrogate*, *Multi-Candidate Policy/Regime Distillation*, kalibrasi `Medium`/`Easy` di atas `Hard` matang, dan *Legal Strategy Validator*.
+- **Konfigurasi Tunggal & Topologi Modul**: `ml/master_training/config.yaml` (`schema_version = 1`) mengendalikan `orchestrator.py`, `checkpoint_store.py`, `racer_trainer.py`, `strategist_trainer.py`, `certification_gate.py`, `kaggle_offload.py`, `export_models.py`, `verify_parity.py`, dan `harvest_replays.py`.
+- **Reward AI Racer (60 Hz) & Kurikulum Fisika Penuh**: 6 komponen reward — progres ternormalisasi $v_{\text{ref}}$ & `air_density_norm` ($\rho_{\text{rel}}$) + skala `TacticalDirective`, *shaping* termal 5 kompon ban, *racecraft* anti-*overtake farming* (`cooldown 15 s`), penalti intervensi Rule Shield hibrida (bobot diskret per bit `ShieldedAction.active_flags` + L2 jarak aksi mentah vs Shield, $\lambda = 0.65$), penghindaran `TrackHazard` ($\Phi_{\text{prox}}$ + bonus lolos bersih `+0.35` + penalti kontak `-3.5/-6.0`), serta stabilitas & *limp-home* `Wounded Car` (target kecepatan proporsional $\delta_{\text{dmg}}$, penalti *yaw*/osilasi kemudi, bonus pit `+2.50`). Kurikulum mencakup **24 sirkuit F1** + `30%` sirkuit `ProceduralTrackGenerator`, *Wounded Car* `22%`, dan `TrackHazard` `28%`.
+- **Mekanisme *"What to Take & What to Don't"***:
+  - **AI Racer (`racer_trainer.py`)**: *State-Masked Golden Anchor* ($\beta_0 = 0.08$, *cosine ramp* `60 m`, *unfreeze* lokal `3.5 s`), **Cross-Sector Boundary Re-Projection** ($\mu_{\text{phys}} < 0$ atau `local_stall_gens >= 2` → *Golden Eviction* ekor Sektor $k-1$ sepanjang `4.5 s` + *targeted reset* `7.0 s` di hulu), dan *Multi-Candidate Policy Distillation* dari 3 cabang spesialis (`wet_and_wounded`, `street_and_hazard`, `high_speed_thin_air_pack`).
+  - **AI Strategist (`strategist_trainer.py`)**: *Auto-Refit Stint Surrogate* (MAE `< 0.15 s/lap` tiap promosi `driver_champion`), **Cross-Stint Re-Projection** (*local stint feasibility check* vs *eviction* Stint $k-1$ dari `Regime-Masked Golden Strategy Archive` + *joint beam search* terverifikasi `sim-core` + `Strategic Hard-Negative Pool` `16.384` entri), target `0%` *strategic dumb mistakes* pada `Hard` (5 kategori: *late rain crossover*, *tyre cliff*, *pre-rain dry pit trap*, *unnecessary double-stack*, *irrational nose change*), dan kalibrasi `Medium` (`tau 0.45`, lag `1 lap`) serta `Easy` (`tau 1.10`, lag `2 lap`) di atas bobot `Hard` + `LegalStrategyValidator`.
 
-### 10.2 Broadcast ML & Sinkronisasi Bundel Final (Sprint 5 & 6)
+### 10.2 Master Training Storage & Safety Boundary
 
-- **Dataset Tanpa Batas Atas Statis**: *Exhaustive Combinatorial State-Space Coverage* (~185k–260k sel skenario valid pasca-pruning) menggabungkan *Organic Replay Harvest*, *Coverage Matrix Tracker*, dan *Combinatorial Counterfactual Synthesizer* (`py-bridge`) yang diverifikasi oleh `grounding_verifier.py`.
-- **Bundel Final `SuperRace.app/Contents/Resources/assets/` (Sprint 6)**: `driver_policy.json`, `surrogate_model.json`, `strategist_policy.json`, `tv_director.json`, model GGUF komentator (`0.5B–1.5B` LoRA `id`/`en`), model ONNX TTS `id`/`en` (Piper/Kokoro), 8 berkas `.glb` + `asset_manifest.json` (SHA-256), serta `assets/locales/{id,en}.json`.
+Pisahkan ruang eksperimen non-Git dari bobot produksi tersertifikasi secara ketat:
+
+```text
+runs/sprint4_5/ (non-Git, terdaftar di .gitignore)
+  ├─> staging/gen_G/          (sandbox kandidat generasi G)
+  │     ├─[Regresi Golden]──> Hard Discard Rollback:
+  │     │                       early-abort -> append telemetry/discarded.jsonl
+  │     │                       -> hapus total staging/gen_G/
+  │     │                       -> naikkan local_stall_gens (champion/ tak tersentuh)
+  │     └─[Lulus Evaluasi]──> champion_next/
+  │                             -> tulis master_state.json (SHA-256) + 6 artefak inti
+  │                             -> fsync
+  │                             -> backup champion/ -> champion_prev/
+  │                             -> atomic rename champion_next/ -> champion/
+  └─> wheel_cache/            (cache wheel Linux py-bridge berkunci SHA-256 sumber Rust)
+
+assets/models/ (bobot produksi tersertifikasi, hanya ditulis export_models.py secara atomik)
+  ├─> driver_policy.json
+  ├─> surrogate_model.json
+  ├─> strategist_policy.json
+  └─> model_manifest.json
+```
+
+- **Invarian keselamatan**: `champion/` hanya pernah berubah melalui *atomic rename* setelah `fsync` penuh dan verifikasi SHA-256 `master_state.json` + 6 artefak inti. `champion_prev/` selalu menyimpan satu generasi tersertifikasi sebelumnya untuk pemulihan instan.
+- **Hard Discard Rollback**: setiap regresi pada sel *golden* langsung menghentikan evaluasi (*early-abort*), mencatat metadata kegagalan ke `telemetry/discarded.jsonl`, menghapus total `staging/gen_G/`, dan menaikkan penghitung `local_stall_gens` tanpa memodifikasi `champion/`.
+
+### 10.3 Cross-Platform Training Topology (Local Chunked & Kaggle GPU Offload)
+
+Kedua backend eksekusi berbagi skema direktori `champion/` identik (`master_state.json` ber-SHA-256 + 6 artefak inti) sehingga sesi pelatihan dapat berpindah mulus antara CPU lokal dan GPU offload:
+
+```text
+MacBook Pro CPU (Lokal)                        Kaggle GPU (Offload)
+  --chunk-minutes 45 (margin 3 mnt)              kaggle_offload.py
+  --max-threads 6                                  ├─> bundel champion/ + kode Rust
+  SIGINT/SIGTERM graceful flush                    ├─> wheel_cache/ (Linux py-bridge, SHA-256 Rust)
+  thermal cooldown 20 s                            ├─> batas wall-clock 480 menit
+        │                                          └─> --auto-chain hingga certified == true
+        └─────── sinkronisasi champion/ identik ───────┘
+                  (verifikasi SHA-256 saat unggah & unduh)
+```
+
+- **Mode Lokal (`Chunked Auto-Resume`)**: jalankan dengan `--chunk-minutes 45` (margin flush `3 menit`), `--max-threads 6`, penanganan sinyal `SIGINT`/`SIGTERM` untuk *graceful flush* ke *checkpoint* terakhir, dan jeda *thermal cooldown* `20 s` antar *chunk*.
+- **Mode Offload GPU (`Kaggle CLI Auto-Chaining`)**: `kaggle_offload.py` membundel state `champion/` beserta sumber Rust, menggunakan ulang wheel Linux `py-bridge` di `wheel_cache/` berdasarkan SHA-256 sumber Rust, menjaga batas *wall-clock* `480 menit`, memverifikasi SHA-256 seluruh berkas unduhan sebelum promosi lokal, dan memicu `--auto-chain` berulang hingga `certified == true`.
+
+### 10.4 PyTorch–Rust Parity & Latency Gate
+
+Seluruh bobot kandidat wajib melewati gerbang sertifikasi dan paritas sebelum masuk ke `assets/models/`:
+
+```text
+certification_gate.py
+  (24 sirkuit F1 + 20 sirkuit prosedural unseen × 3 batch seed acak beruntun)
+  ├─> 5 Pilar Gerbang Keras:
+  │     1. 0% solo dumb, 0% hard rule violations
+  │     2. 0% Turn 1 deadlock
+  │     3. 100% wounded limp-home pit
+  │     4. >= 99.5% hazard avoidance
+  │     5. 0% Hard strategic dumb, Hard > Medium > Easy
+  ├─[Gagal]──> failure_records[] -> umpan balik langsung ke re-proyeksi
+  └─[Lulus]──> export_models.py (ekspor atomik ke assets/models/)
+                 ├─> driver_policy.json
+                 ├─> surrogate_model.json
+                 ├─> strategist_policy.json
+                 └─> model_manifest.json
+                       └─> verify_parity.py (512 vektor)
+                             └─> cargo test --release -p sim-core --test model_parity
+                                   (max_abs_diff < 1e-4, 0 NaN/Inf,
+                                    0 alokasi heap, < 0.70 ms/step untuk 20 mobil + Strategist)
+```
+
+### 10.5 `.srr` Replay Bus & `harvest_index.parquet` (Sprint 4.5 → Sprint 5)
+
+Pasca-sertifikasi, `harvest_replays.py` memanggil penulis paralel Rust `crates/py-bridge/src/replay_writer.rs` untuk memanen `150` balapan/sirkuit × `24` GP (`3.600` balapan, estimasi `~7–9 GB`) dalam format biner **`.srr` (Super Race Replay v1)** *Dual-Rate Chunked 60 s*:
+
+```text
+┌───────────────────┬────────────────────────────────────────────┬───────────────────────────────┬────────────────────────────┐
+│ Header (64 B)     │ Zstd Metadata Block                        │ 60 s Dual-Rate Chunks (zstd 6)│ Seek Footer (40 B/chunk)   │
+│ magic, versi,     │ self-contained anti-halusinasi             │ - 2 Hz: DenseState2Hz         │ offset byte, tick range,   │
+│ flag, jumlah      │ (sirkuit, roster, cuaca, strategi, seed)   │ - 60 Hz lossless: DamageEvent,│ panjang terkompresi, CRC32 │
+│ chunk & checksum  │                                            │   PartRepairEvent, TrackHazard│                            │
+│                   │                                            │   MarshalTask, TeamRadioTrigg.│                            │
+│                   │                                            │   SemanticMilestone           │                            │
+└───────────────────┴────────────────────────────────────────────┴───────────────────────────────┴────────────────────────────┘
+```
+
+- **Indeks kolumnar global (`harvest_index.parquet`)**: menyimpan pointer *seek* O(1) ke setiap chunk `60 s`, 7 sumbu *Coverage Matrix*, indeks *Team Radio*, serta skor drama *lookahead* `4 s`.
+- **Pola konsumsi *zero-copy* Sprint 5**: ketiga konsumen membaca `harvest_index.parquet` terlebih dahulu, lalu men-seek langsung byte range chunk `60 s` yang relevan tanpa memuat penuh seluruh arsip ke memori:
+  1. **`AI TV Director`**: mengambil rentang *lookahead* `4 s` dan metrik drama untuk melatih MLP `[128, 128]`.
+  2. **`Duo Komentator` (LoRA `id`/`en`)**: mengambil *event* `60 Hz` dan metadata *self-contained* anti-halusinasi untuk menyusun pasangan dialog bilingual tergrounding.
+  3. **`AI Team Radio` (khusus `player_team_id`)**: menyaring `TeamRadioTrigger` dan status strategi/kerusakan hanya untuk tim pemain.
+
+### 10.6 Broadcast ML & Sinkronisasi Bundel Final (Sprint 5 & 6)
+
+- **Dataset Tanpa Batas Atas Statis**: *Exhaustive Combinatorial State-Space Coverage* (~185k–260k sel skenario valid pasca-pruning) menggabungkan *Organic Replay Harvest* (arsip `.srr` + `harvest_index.parquet`), *Coverage Matrix Tracker*, dan *Combinatorial Counterfactual Synthesizer* (`py-bridge`) yang diverifikasi oleh `grounding_verifier.py`.
+- **Bundel Final `SuperRace.app/Contents/Resources/assets/` (Sprint 6)**: `driver_policy.json`, `surrogate_model.json`, `strategist_policy.json`, `model_manifest.json`, `tv_director.json`, model GGUF komentator (`0.5B–1.5B` LoRA `id`/`en`), model ONNX TTS `id`/`en` (Piper/Kokoro), 8 berkas `.glb` + `asset_manifest.json` (SHA-256), serta `assets/locales/{id,en}.json`.
