@@ -23,6 +23,11 @@ __pycache__/
 wandb/
 mlruns/
 runs/
+runs/sprint4_5/
+runs/sprint4_5_smoke/
+*.srr
+*.parquet
+wheel_cache/
 tensorboard/
 ml/checkpoints/
 ml/datasets/raw/

@@ -74,13 +74,15 @@ pub use strategy::{
     UNDERCUT_GAP_THRESHOLD_SEC, UNDERCUT_MIN_STUCK_LAPS, VSC_SC_PIT_LOSS_DISCOUNT,
 };
 pub use telemetry::{
-    CarTelemetry, CrashTelemetrySnapshot, DamageEvent, FixedBuf, HazardKind, ImpactSurface,
-    ImpactTelemetry, MarshalAction, MarshalState, MarshalTask, ModularPartSlot, PartRepairEvent,
-    PitBox, RaceControlTelemetry, RaceFlags, RadioSpeakerHint, RadioTriggerBuffer,
+    BroadcastDramaFocus, CarTelemetry, CrashTelemetrySnapshot, DamageEvent, FixedBuf, HazardKind,
+    ImpactSurface, ImpactTelemetry, MarshalAction, MarshalState, MarshalTask, ModularPartSlot,
+    PartRepairEvent, PitBox, RaceControlTelemetry, RaceFlags, RadioSpeakerHint, RadioTriggerBuffer,
     RadioTriggerKind, RadioUrgency, SectorFlag, SessionPhase, TCamColor, TeamRadioTrigger,
-    TelemetryFrame, TrackFlag, TrackHazard, WeatherTelemetry, MAX_ACTIVE_MARSHALS, MAX_CARS,
-    MAX_DAMAGE_EVENTS_PER_TICK, MAX_RADIO_TRIGGERS_PER_TICK, MAX_REPAIR_EVENTS_PER_TICK,
-    MAX_TRACK_HAZARDS, NO_CAR, NO_HAZARD, NO_MARSHAL, NO_SLOT,
+    TelemetryFrame, TrackFlag, TrackHazard, WeatherTelemetry, DRAMA_CHANNEL_BATTLE,
+    DRAMA_CHANNEL_CONTROL, DRAMA_CHANNEL_INCIDENT, DRAMA_CHANNEL_NONE, DRAMA_CHANNEL_STRATEGY,
+    MAX_ACTIVE_MARSHALS, MAX_CARS, MAX_DAMAGE_EVENTS_PER_TICK, MAX_RADIO_TRIGGERS_PER_TICK,
+    MAX_REPAIR_EVENTS_PER_TICK, MAX_TRACK_HAZARDS, NO_CAR, NO_HAZARD, NO_MARSHAL, NO_SLOT,
+    W_BATTLE, W_CONTROL, W_INCIDENT, W_STRATEGY,
 };
 pub use track::{
     compute_air_density_rel, load_calendar_from_path, load_calendar_from_str, load_track_from_path,

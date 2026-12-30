@@ -1,0 +1,107 @@
+schema_version: 1
+
+paths:
+  production_run_dir: "runs/sprint4_5"
+  smoke_run_dir: "runs/sprint4_5_smoke"
+  assets_dir: "assets"
+  models_dir: "assets/models"
+
+runtime:
+  local:
+    chunk_minutes: 45
+    max_threads: 6
+    device: "cpu"
+    flush_margin_minutes: 3
+    thermal_cooldown_sec: 20
+  kaggle:
+    max_wall_minutes: 480
+    export_reserve_minutes: 12
+    poll_interval_sec: 60
+    max_poll_errors: 5
+    auto_chain: true
+    device: "cuda"
+    dataset_slug: "super-race-sprint4-5-bundle"
+    kernel_slug: "super-race-sprint4-5-trainer"
+
+coevolution:
+  rounds_per_chunk: 4
+  distillation_branches:
+    - name: "wet_and_wounded"
+      seed_offset: 101
+      lr: 0.00012
+      ent_coef: 0.0025
+    - name: "street_and_hazard"
+      seed_offset: 202
+      lr: 0.00009
+      ent_coef: 0.0018
+    - name: "high_speed_thin_air_pack"
+      seed_offset: 303
+      lr: 0.00010
+      ent_coef: 0.0015
+  hard_negative_pool_size: 16000
+  golden_anchor:
+    beta0: 0.08
+    cosine_ramp_m: 60.0
+    local_unfreeze_sec: 3.5
+  cross_sector_reprojection:
+    local_stall_gens_trigger: 2
+    evict_tail_sec: 4.5
+    upstream_reset_sec: 7.0
+  cross_stint_reprojection:
+    beam_width: 8
+    surrogate_mae_target: 0.15
+  reward:
+    shield_lambda: 0.65
+    hazard_clean_bonus: 0.35
+    hazard_contact_penalty: -3.5
+    wounded_pit_bonus: 2.50
+  difficulty_calibration:
+    hard:
+      tau: 0.05
+      lag_laps: 0
+    medium:
+      tau: 0.45
+      lag_laps: 1
+    easy:
+      tau: 1.10
+      lag_laps: 2
+  certification:
+    consecutive_cert_batches: 3
+    official_circuits: 24
+    procedural_unseen_circuits: 20
+    zero_dumb_mistakes_required: true
+
+replay_harvest_s5:
+  races_per_circuit: 150
+  total_circuits: 24
+  batch_size: 32
+  zstd_level: 6
+  parquet_compression: "zstd"
+  lap_preset: "laps10"
+  difficulties: ["easy", "medium", "hard"]
+  weather_modes: ["dry", "dynamic", "rain", "hot", "cold"]
+
+smoke_profile:
+  racer:
+    num_envs: 2
+    rollout_ticks: 64
+    ppo_epochs: 1
+    branch_steps: 2
+  strategist:
+    surrogate_samples: 48
+    surrogate_epochs: 8
+    strategist_epochs: 6
+  certification:
+    consecutive_cert_batches: 1
+    tracks: ["monza", "monaco"]
+    eval_ticks: 60
+  parity:
+    num_samples: 512
+    tol: 0.0001
+  replay_harvest_s5:
+    races_count: 2
+    tracks: ["monaco", "mexico"]
+    lap_preset: "laps5"
+    run_srr_pytest_suite: true
+    min_pytest_cases: 22
+    run_live_tamper_probe: true

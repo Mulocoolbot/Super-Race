@@ -1,5 +1,8 @@
 #![allow(clippy::useless_conversion)] // pyo3 0.22 #[pymethods] emits PyErr::from under rustc 1.100
 
+pub mod harvest;
+pub mod replay_writer;
+
 use std::path::Path;
 
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray2, PyUntypedArrayMethods};
@@ -953,6 +956,11 @@ fn super_race_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<BatchSimEnv>()?;
     m.add_class::<RustDriverPolicy>()?;
     m.add_class::<RustSurrogateModel>()?;
+    m.add_class::<harvest::HarvestJobSpec>()?;
+    m.add_class::<harvest::HarvestFileStat>()?;
+    m.add_class::<harvest::HarvestIndexColumns>()?;
+    m.add_class::<harvest::HarvestBatchResult>()?;
+    m.add_function(wrap_pyfunction!(harvest::harvest_races_to_srr, m)?)?;
     m.add("OBS_DIM", OBS_DIM)?;
     m.add("ACT_DIM", ACT_DIM)?;
     m.add("SURROGATE_IN_DIM", SURROGATE_IN_DIM)?;

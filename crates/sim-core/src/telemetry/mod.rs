@@ -1,4 +1,5 @@
 pub mod crash;
+pub mod drama;
 pub mod radio;
 
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,10 @@ pub use crash::{
     MarshalAction, MarshalState, MarshalTask, ModularPartSlot, PartRepairEvent, TrackHazard,
     MAX_ACTIVE_MARSHALS, MAX_CARS, MAX_DAMAGE_EVENTS_PER_TICK, MAX_REPAIR_EVENTS_PER_TICK,
     MAX_TRACK_HAZARDS, NO_CAR, NO_HAZARD, NO_MARSHAL, NO_SLOT,
+};
+pub use drama::{
+    BroadcastDramaFocus, DRAMA_CHANNEL_BATTLE, DRAMA_CHANNEL_CONTROL, DRAMA_CHANNEL_INCIDENT,
+    DRAMA_CHANNEL_NONE, DRAMA_CHANNEL_STRATEGY, W_BATTLE, W_CONTROL, W_INCIDENT, W_STRATEGY,
 };
 pub use radio::{
     RadioSpeakerHint, RadioTriggerBuffer, RadioTriggerKind, RadioUrgency, TeamRadioTrigger,
