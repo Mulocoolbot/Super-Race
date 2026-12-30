@@ -414,15 +414,33 @@ certification_gate.py
 Pasca-sertifikasi, `harvest_replays.py` memanggil penulis paralel Rust `crates/py-bridge/src/replay_writer.rs` untuk memanen `150` balapan/sirkuit × `24` GP (`3.600` balapan, estimasi `~7–9 GB`) dalam format biner **`.srr` (Super Race Replay v1)** *Dual-Rate Chunked 60 s*:
 
 ```text
-┌───────────────────┬────────────────────────────────────────────┬───────────────────────────────┬────────────────────────────┐
-│ Header (64 B)     │ Zstd Metadata Block                        │ 60 s Dual-Rate Chunks (zstd 6)│ Seek Footer (40 B/chunk)   │
-│ magic, versi,     │ self-contained anti-halusinasi             │ - 2 Hz: DenseState2Hz         │ offset byte, tick range,   │
-│ flag, jumlah      │ (sirkuit, roster, cuaca, strategi, seed)   │ - 60 Hz lossless: DamageEvent,│ panjang terkompresi, CRC32 │
-│ chunk & checksum  │                                            │   PartRepairEvent, TrackHazard│                            │
-│                   │                                            │   MarshalTask, TeamRadioTrigg.│                            │
-│                   │                                            │   SemanticMilestone           │                            │
-└───────────────────┴────────────────────────────────────────────┴───────────────────────────────┴────────────────────────────┘
+┌──────────────────────┬────────────────────────────────────┬────────────────────────────────────┬────────────────────────────────────┐
+│ Header (64 B)        │ Zstd Metadata Block                │ 60 s Dual-Rate Chunks (zstd 6)     │ Seek Footer (48 B/chunk) + 16 B    │
+│ magic "SRR1", v1,    │ self-contained anti-halusinasi     │ - 2 Hz: DenseFrameHeader (32 B),   │ - SrrChunkIndexEntry (48 B/chunk): │
+│ race_seed, offsets,  │ (sirkuit, roster, cuaca, strategi, │   20x CompactCarState (56 B),      │   offset, tick, len, chunk_crc32   │
+│ total damage & radio │ seed)                              │   SparseImpactEntry (88 B)         │ - SrrFooterTrailer (16 B):         │
+│                      │                                    │ - 60 Hz lossless (EventRecordHdr): │   footer_crc32, metadata_crc32,    │
+│                      │                                    │   Damage, Hazard, Radio, Marshal,  │   footer_len, end magic "1RRS"     │
+│                      │                                    │   SemanticMilestone, PartRepair    │                                    │
+└──────────────────────┴────────────────────────────────────┴────────────────────────────────────┴────────────────────────────────────┘
 ```
+
+#### Kontrak Alignment Biner `.srr` v1 (Rust `#[repr(C)]` <-> NumPy `align=False`)
+
+Seluruh record diserialisasi secara *little-endian* eksplisit (**100% safe Rust**, tanpa `unsafe` transmute) dan dijaga oleh *compile-time* (`crates/py-bridge/src/replay_writer.rs`) serta *import-time size assertions* (`ml/broadcast/srr_reader.py`) agar bebas *hidden padding* pada `x86_64` maupun Apple Silicon `arm64`:
+
+| Struktur Biner | Ukuran Eksak | Kontrak Field & Integritas |
+| :--- | :---: | :--- |
+| **`SrrFileHeader`** | `64 B` | Magic `"SRR1"`, versi `1`, `race_seed`, `metadata_offset = 64`, `footer_offset`, total *damage* & *radio*. |
+| **`SrrChunkIndexEntry`** | `48 B` | Kelipatan 8-byte alami + menyematkan **`chunk_crc32: u32`** atas byte terkompresi *chunk* untuk validasi O(1) sebelum dekompresi Zstd. |
+| **`SrrFooterTrailer`** | `16 B` | `footer_crc32`, `metadata_crc32`, `footer_len`, dan *end magic* **`"1RRS"`** untuk deteksi file terpotong (*truncation*). |
+| **`ChunkPayloadHeader`** | `16 B` | `dense_frame_count`, `car_count (20)`, `event_count`, `sparse_impact_count`, dan `events_offset`. |
+| **`DenseFrameHeader`** | `32 B` | Sampel `2 Hz` (`stride = 30` tick): `tick`, waktu lomba, cuaca, `drying_line_progress`, suhu aspal, bendera. |
+| **`CompactCarState`** | `56 B` | Kelipatan 4-byte bersih (11x `f32` = `44 B`, 3x `u16` = `6 B`, 6x `u8` = `6 B`; total `1.120 B`/frame untuk 20 mobil). |
+| **`SparseImpactEntry`** | `88 B` | `frame_idx: u16` + `car_id: u8` + `_pad: u8` + byte mentah `ImpactTelemetry` (`84 B`). |
+| **`EventRecordHeader`** | `16 B` + `align8` | Diikuti payload eksak `60 Hz` *sim-core* rata 8-byte (`(len + 7) & !7`): `DamageEvent` (`80 B`), `TrackHazard` (`52 B`), `TeamRadioTrigger` (`40 B`), `MarshalTask` (`36 B`), `SemanticMilestone` (`24 B`), `PartRepair` (`4 B`). |
+
+- **Penulisan Atomik & Keamanan Pembacaan:** `replay_writer.rs` menulis ke file sementara `.tmp` dengan *drop guard*, memanggil `sync_all()` (`fsync` file + direktori induk), lalu melakukan *atomic* `rename`. `srr_reader.py` membaca lewat `mmap` *zero-copy* dengan batas dekompresi keras (`4 MiB` metadata, `32 MiB` per *chunk*) dan verifikasi `CRC32` menyeluruh.
 
 - **Indeks kolumnar global (`harvest_index.parquet`)**: menyimpan pointer *seek* O(1) ke setiap chunk `60 s`, 7 sumbu *Coverage Matrix*, indeks *Team Radio*, serta skor drama *lookahead* `4 s`.
 - **Pola konsumsi *zero-copy* Sprint 5**: ketiga konsumen membaca `harvest_index.parquet` terlebih dahulu, lalu men-seek langsung byte range chunk `60 s` yang relevan tanpa memuat penuh seluruh arsip ke memori:
