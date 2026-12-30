@@ -4,6 +4,15 @@ use crate::physics::{wrap_pi, VehicleState};
 use crate::track::{Track, TrackProjection};
 
 pub const OBS_DIM: usize = 31;
+pub const EXT_OBS_DIM: usize = 38;
+pub const OBS_IDX_HAZARD_DIST_NORM: usize = 31;
+pub const OBS_IDX_HAZARD_LAT_OFFSET: usize = 32;
+pub const OBS_IDX_HAZARD_RADIUS_NORM: usize = 33;
+pub const OBS_IDX_HAZARD_KIND_NORM: usize = 34;
+pub const OBS_IDX_STEERING_PULL_NORM: usize = 35;
+pub const OBS_IDX_DAMAGE_DOWNFORCE_RATIO: usize = 36;
+pub const OBS_IDX_AIR_DENSITY_NORM: usize = 37;
+pub const HAZARD_LOOKAHEAD_MAX_M: f32 = 150.0;
 pub const RAYCAST_COUNT: usize = 11;
 pub const RAYCAST_ANGLES_DEG: [f32; RAYCAST_COUNT] = [
     -90.0, -60.0, -35.0, -20.0, -10.0, 0.0, 10.0, 20.0, 35.0, 60.0, 90.0,
@@ -82,6 +91,51 @@ impl CarObservation {
             }
         }
         true
+    }
+}
+
+/// Extended 38-feature observation vector for Sprint 4 / 4.5 including nearest hazard (150 m),
+/// steering pull, damage downforce ratio, and altitude air density.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExtendedCarObservation {
+    pub values: [f32; EXT_OBS_DIM],
+}
+
+impl ExtendedCarObservation {
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_base_and_context(
+        base: &CarObservation,
+        nearest_hazard_dist_m: Option<f32>,
+        nearest_hazard_lat_offset: f32,
+        nearest_hazard_radius_m: f32,
+        nearest_hazard_kind_norm: f32,
+        steering_pull_rad: f32,
+        damage_downforce_ratio: f32,
+        air_density_rel: f32,
+    ) -> Self {
+        let mut values = [0.0_f32; EXT_OBS_DIM];
+        values[..OBS_DIM].copy_from_slice(&base.values);
+        values[OBS_IDX_HAZARD_DIST_NORM] = match nearest_hazard_dist_m {
+            Some(d) => sanitize_unit(d / HAZARD_LOOKAHEAD_MAX_M, 0.0, 1.0),
+            None => 1.0,
+        };
+        values[OBS_IDX_HAZARD_LAT_OFFSET] = sanitize_unit(nearest_hazard_lat_offset, -1.0, 1.0);
+        values[OBS_IDX_HAZARD_RADIUS_NORM] = sanitize_unit(nearest_hazard_radius_m / 4.0, 0.0, 1.0);
+        values[OBS_IDX_HAZARD_KIND_NORM] = sanitize_unit(nearest_hazard_kind_norm, 0.0, 1.0);
+        values[OBS_IDX_STEERING_PULL_NORM] = sanitize_unit(steering_pull_rad / 0.18, -1.0, 1.0);
+        values[OBS_IDX_DAMAGE_DOWNFORCE_RATIO] = sanitize_unit(damage_downforce_ratio, 0.0, 1.0);
+        values[OBS_IDX_AIR_DENSITY_NORM] = sanitize_unit(air_density_rel, 0.0, 1.0);
+        Self { values }
+    }
+
+    pub fn base_obs(&self) -> CarObservation {
+        let mut base = [0.0_f32; OBS_DIM];
+        base.copy_from_slice(&self.values[..OBS_DIM]);
+        CarObservation { values: base }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.values.iter().all(|v| v.is_finite())
     }
 }
 

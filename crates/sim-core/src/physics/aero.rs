@@ -19,13 +19,23 @@ pub struct AeroForces {
     pub rear_downforce_n: f32,
 }
 
-pub fn compute_aero(speed_mps: f32, drs_active: bool, damage_flags: u16) -> AeroForces {
+#[allow(clippy::too_many_arguments)]
+pub fn compute_aero_full(
+    speed_mps: f32,
+    drs_active: bool,
+    damage_flags: u16,
+    rho_rel: f32,
+    k_df_front: f32,
+    k_df_rear: f32,
+    extra_drag_cd: f32,
+) -> AeroForces {
     let v = speed_mps.max(0.0);
-    let q = 0.5 * AIR_DENSITY_KG_M3 * FRONTAL_AREA_M2 * v * v;
+    let rho = (AIR_DENSITY_KG_M3 * rho_rel.clamp(0.55, 1.15)).max(0.5);
+    let q = 0.5 * rho * FRONTAL_AREA_M2 * v * v;
 
-    let mut cd = BASE_CD;
-    let mut cl_front = BASE_CL * FRONT_DOWNFORCE_BIAS;
-    let mut cl_rear = BASE_CL * (1.0 - FRONT_DOWNFORCE_BIAS);
+    let mut cd = BASE_CD + extra_drag_cd.max(0.0);
+    let mut cl_front = BASE_CL * FRONT_DOWNFORCE_BIAS * k_df_front.clamp(0.20, 1.0);
+    let mut cl_rear = BASE_CL * (1.0 - FRONT_DOWNFORCE_BIAS) * k_df_rear.clamp(0.20, 1.0);
 
     if drs_active {
         cd *= DRS_CD_FACTOR;
@@ -51,6 +61,10 @@ pub fn compute_aero(speed_mps: f32, drs_active: bool, damage_flags: u16) -> Aero
     }
 }
 
+pub fn compute_aero(speed_mps: f32, drs_active: bool, damage_flags: u16) -> AeroForces {
+    compute_aero_full(speed_mps, drs_active, damage_flags, 1.0, 1.0, 1.0, 0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,5 +77,14 @@ mod tests {
         assert!((open.rear_downforce_n / closed.rear_downforce_n - DRS_CL_FACTOR).abs() < 1e-4);
         assert!((open.front_downforce_n - closed.front_downforce_n).abs() < 1e-3);
         assert!(open.drag_n < closed.drag_n * 0.78);
+    }
+
+    #[test]
+    fn altitude_air_density_scales_drag_and_downforce() {
+        let sea = compute_aero_full(85.0, false, 0, 1.0, 1.0, 1.0, 0.0);
+        let mex_rho = crate::track::compute_air_density_rel(2240.0);
+        let mex = compute_aero_full(85.0, false, 0, mex_rho, 1.0, 1.0, 0.0);
+        assert!((mex.downforce_n / sea.downforce_n - mex_rho).abs() < 1e-4);
+        assert!((mex.drag_n / sea.drag_n - mex_rho).abs() < 1e-4);
     }
 }

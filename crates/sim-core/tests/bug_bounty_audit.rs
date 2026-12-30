@@ -1122,7 +1122,11 @@ fn audit_sprint15_team_pitbox_and_loader_security() {
     let base_monza = monza_json_value();
 
     let mut grid_19 = base_monza.clone();
-    grid_19["grid_slots"].as_array_mut().unwrap().pop();
+    grid_19["starting_grid"]["slots"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    grid_19["starting_grid"]["slot_count"] = serde_json::json!(19);
     assert!(matches!(
         load_track_from_str(&grid_19.to_string()),
         Err(SimError::InvalidTrack(_))
@@ -1136,7 +1140,7 @@ fn audit_sprint15_team_pitbox_and_loader_security() {
     ));
 
     let mut nan_data: TrackData = serde_json::from_value(base_monza.clone()).unwrap();
-    nan_data.control_points[0].x = f32::NAN;
+    nan_data.spline.as_mut().unwrap().control_nodes[0].x = f32::NAN;
     assert!(matches!(
         Track::from_data(nan_data),
         Err(SimError::InvalidTrack(_))

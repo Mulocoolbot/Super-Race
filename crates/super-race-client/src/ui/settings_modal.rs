@@ -45,10 +45,12 @@ pub enum SettingsButtonAction {
     CycleAA,
     ToggleVsync,
     ToggleHalo,
+    CycleMirrorMode,
     StepRenderScale(i32),
     StepMasterVol(i32),
     StepSfxVol(i32),
     StepTtsVol(i32),
+    StepRadioVol(i32),
     StepAmbientVol(i32),
     StepUiVol(i32),
     ToggleMute,
@@ -235,6 +237,18 @@ fn spawn_modal(commands: &mut Commands, tab: SettingsTab, settings: &UserSetting
                             g.halo_pillar_transparent,
                             SettingsButtonAction::ToggleHalo,
                         );
+                        let mir_k = match g.mirror_reflections {
+                            crate::settings::MirrorMode::Stylized => "settings.mirror_stylized",
+                            crate::settings::MirrorMode::RealtimeLowRes => {
+                                "settings.mirror_realtime"
+                            }
+                        };
+                        option_row(
+                            body,
+                            "settings.mirror_reflections",
+                            mir_k,
+                            SettingsButtonAction::CycleMirrorMode,
+                        );
                     }
                     SettingsTab::Sounds => {
                         let s = &settings.sounds;
@@ -258,6 +272,13 @@ fn spawn_modal(commands: &mut Commands, tab: SettingsTab, settings: &UserSetting
                             (s.commentator_tts * 100.0).round() as i32,
                             SettingsButtonAction::StepTtsVol(-10),
                             SettingsButtonAction::StepTtsVol(10),
+                        );
+                        scale_row(
+                            body,
+                            "settings.team_radio_tts",
+                            (s.team_radio_tts * 100.0).round() as i32,
+                            SettingsButtonAction::StepRadioVol(-10),
+                            SettingsButtonAction::StepRadioVol(10),
                         );
                         scale_row(
                             body,
@@ -516,6 +537,19 @@ pub fn handle_settings_buttons(
                     !res.settings.graphics.halo_pillar_transparent;
                 g_dirty = true;
             }
+            SettingsButtonAction::CycleMirrorMode => {
+                res.settings.graphics.preset = GraphicsPreset::Custom;
+                res.settings.graphics.mirror_reflections =
+                    match res.settings.graphics.mirror_reflections {
+                        crate::settings::MirrorMode::Stylized => {
+                            crate::settings::MirrorMode::RealtimeLowRes
+                        }
+                        crate::settings::MirrorMode::RealtimeLowRes => {
+                            crate::settings::MirrorMode::Stylized
+                        }
+                    };
+                g_dirty = true;
+            }
             SettingsButtonAction::StepRenderScale(delta) => {
                 res.settings.graphics.preset = GraphicsPreset::Custom;
                 res.settings.graphics.render_scale += *delta as f32 / 100.0;
@@ -531,6 +565,10 @@ pub fn handle_settings_buttons(
             }
             SettingsButtonAction::StepTtsVol(d) => {
                 res.settings.sounds.commentator_tts += *d as f32 / 100.0;
+                s_dirty = true;
+            }
+            SettingsButtonAction::StepRadioVol(d) => {
+                res.settings.sounds.team_radio_tts += *d as f32 / 100.0;
                 s_dirty = true;
             }
             SettingsButtonAction::StepAmbientVol(d) => {

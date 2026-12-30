@@ -1,7 +1,7 @@
 use bevy::app::AppExit;
 use bevy::prelude::*;
 
-use crate::sim_bridge::SimFrameBridge;
+use crate::session::SessionState;
 use crate::AppState;
 
 use super::settings_modal::SettingsModalState;
@@ -14,15 +14,11 @@ use super::theme::{
 pub struct HomeRoot;
 
 #[derive(Component)]
-pub struct CareerStubRoot;
-
-#[derive(Component)]
 pub enum HomeAction {
     QuickRace,
     CareerMode,
     Settings,
     Quit,
-    BackToHome,
 }
 
 pub fn spawn_home_ui(mut commands: Commands) {
@@ -61,7 +57,7 @@ pub fn spawn_home_ui(mut commands: Commands) {
                     BorderRadius::all(Val::Px(6.0)),
                 ))
                 .with_children(|chip| {
-                    localized_label(chip, "home.circuit_monza", 13.0, COLOR_TEXT_PRIMARY);
+                    localized_label(chip, "home.career_stub_badge", 13.0, COLOR_TEXT_PRIMARY);
                 });
             });
 
@@ -94,54 +90,12 @@ pub fn despawn_home_ui(mut commands: Commands, q: Query<Entity, With<HomeRoot>>)
     }
 }
 
-pub fn spawn_career_stub_ui(mut commands: Commands) {
-    commands
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(COLOR_CANVAS_SCRIM),
-            CareerStubRoot,
-        ))
-        .with_children(|root| {
-            root.spawn((
-                Node {
-                    width: Val::Px(460.0),
-                    padding: UiRect::all(Val::Px(32.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(16.0),
-                    ..default()
-                },
-                BackgroundColor(COLOR_SURFACE),
-                BorderColor(COLOR_BORDER),
-                BorderRadius::all(Val::Px(14.0)),
-            ))
-            .with_children(|card| {
-                localized_label(card, "home.career_stub_badge", 12.0, COLOR_ACCENT);
-                localized_label(card, "home.career_stub_title", 28.0, COLOR_TEXT_PRIMARY);
-                localized_label(card, "home.career_stub_body", 15.0, COLOR_TEXT_MUTED);
-                action_button(card, HomeAction::BackToHome, "common.back", true);
-            });
-        });
-}
-
-pub fn despawn_career_stub_ui(mut commands: Commands, q: Query<Entity, With<CareerStubRoot>>) {
-    for e in &q {
-        commands.entity(e).despawn_recursive();
-    }
-}
-
 #[allow(clippy::type_complexity)]
 pub fn handle_home_buttons(
     interactions: Query<(&Interaction, &HomeAction), (Changed<Interaction>, With<Button>)>,
     mut next_state: ResMut<NextState<AppState>>,
     mut modal: ResMut<SettingsModalState>,
-    mut bridge: ResMut<SimFrameBridge>,
+    session: Res<SessionState>,
     mut exit: EventWriter<AppExit>,
 ) {
     for (interaction, action) in &interactions {
@@ -151,22 +105,21 @@ pub fn handle_home_buttons(
         match action {
             HomeAction::QuickRace => {
                 modal.open = false;
-                let seed = bridge.session_seed.wrapping_add(1);
-                bridge.restart_quick_race(seed);
-                next_state.set(AppState::Racing);
+                next_state.set(AppState::QuickRaceSetup);
             }
             HomeAction::CareerMode => {
                 modal.open = false;
-                next_state.set(AppState::CareerStub);
+                if session.career.is_some() {
+                    next_state.set(AppState::CareerHub);
+                } else {
+                    next_state.set(AppState::CareerCreator);
+                }
             }
             HomeAction::Settings => {
                 modal.open = true;
             }
             HomeAction::Quit => {
                 exit.send(AppExit::Success);
-            }
-            HomeAction::BackToHome => {
-                next_state.set(AppState::Home);
             }
         }
     }

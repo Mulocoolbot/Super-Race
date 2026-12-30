@@ -3,22 +3,34 @@ use rand_chacha::ChaCha8Rng;
 
 use crate::ai::{DriverPolicy, DriverScratch, SurrogateModel, SurrogateScratch};
 use crate::error::{SimError, SimResult};
-use crate::observation::{extract_observation, CarObservation};
+use crate::observation::{
+    extract_observation, CarObservation, ExtendedCarObservation, HAZARD_LOOKAHEAD_MAX_M,
+};
 use crate::physics::{
-    wrap_pi, CarAction, VehicleState, CAR_HALF_WIDTH, DAMAGE_FRONT_WING, DAMAGE_REAR_WING,
-    DAMAGE_SUSPENSION, DEFAULT_FUEL_KG, FIXED_DT, SUBSTEPS, SUBSTEP_DT,
+    compute_impact_impulses, contact_torque_delta_omega, wrap_pi, CarAction, StructuralDamageState,
+    SubstepEnvModifiers, VehicleState, CAR_HALF_WIDTH, DAMAGE_FRONT_WING, DAMAGE_REAR_WING,
+    DAMAGE_SUSPENSION, DEFAULT_FUEL_KG, FIXED_DT, MAX_IMPACT_G_LOCAL, SUBSTEPS, SUBSTEP_DT,
+};
+use crate::race_control::{
+    evaluate_car_hazards, sector_distance, step_ballistic_hazards, HazardCooldownRing,
+    RaceControlFsm,
 };
 use crate::roster::{ResolvedDriver, RosterManager};
+use crate::rules::{
+    execute_pit_service, CarPitState, PitStopRequest, RuleShield, RuleShieldState, ShieldContext,
+};
 use crate::strategy::{
-    compute_effective_style_vec, AutoDirectiveContext, Difficulty, EngineerDecision, GameMode,
-    RaceEngineer, SessionConfig, TacticalDirective,
+    compound_dry_bit, compute_effective_style_vec, AutoDirectiveContext, Difficulty,
+    EngineerDecision, GameMode, LegalStrategyValidator, RaceEngineer, SessionConfig,
+    TacticalDirective,
 };
 use crate::telemetry::{
     CarTelemetry, CrashTelemetrySnapshot, DamageEvent, FixedBuf, HazardKind, ImpactSurface,
     ImpactTelemetry, MarshalAction, MarshalState, MarshalTask, ModularPartSlot, PartRepairEvent,
-    PitBox, RaceControlTelemetry, SessionPhase, TCamColor, TelemetryFrame, TrackFlag, TrackHazard,
-    MAX_ACTIVE_MARSHALS, MAX_DAMAGE_EVENTS_PER_TICK, MAX_REPAIR_EVENTS_PER_TICK, MAX_TRACK_HAZARDS,
-    NO_CAR, NO_HAZARD, NO_MARSHAL, NO_SLOT,
+    PitBox, RaceControlTelemetry, RadioSpeakerHint, RadioTriggerBuffer, RadioTriggerKind,
+    RadioUrgency, SessionPhase, TCamColor, TeamRadioTrigger, TelemetryFrame, TrackFlag,
+    TrackHazard, MAX_ACTIVE_MARSHALS, MAX_DAMAGE_EVENTS_PER_TICK, MAX_REPAIR_EVENTS_PER_TICK,
+    MAX_TRACK_HAZARDS, NO_CAR, NO_HAZARD, NO_MARSHAL, NO_SLOT,
 };
 use crate::track::{Track, TrackProjection};
 use crate::tyres::TyreCompound;
@@ -103,8 +115,17 @@ pub struct SimWorld {
     crash_repair_events: FixedBuf<PartRepairEvent, MAX_REPAIR_EVENTS_PER_TICK>,
     crash_hazards: FixedBuf<TrackHazard, MAX_TRACK_HAZARDS>,
     crash_marshals: FixedBuf<MarshalTask, MAX_ACTIVE_MARSHALS>,
+    radio_triggers: RadioTriggerBuffer,
+    structural_damage: [StructuralDamageState; NUM_CARS],
+    hazard_cooldowns: [HazardCooldownRing; NUM_CARS],
+    race_control_fsm: RaceControlFsm,
+    shield_states: [RuleShieldState; NUM_CARS],
+    pit_states: [CarPitState; NUM_CARS],
+    used_dry_masks: [u8; NUM_CARS],
+    player_team_id: u8,
     next_damage_event_id: u32,
     next_hazard_id: u32,
+    next_radio_trigger_id: u32,
 }
 
 impl SimWorld {
@@ -257,6 +278,10 @@ impl SimWorld {
             }
         });
 
+        let used_dry_masks: [u8; NUM_CARS] =
+            std::array::from_fn(|i| compound_dry_bit(cars[i].vehicle.tyres.compound));
+        let player_team_id = (player_car_id / CARS_PER_TEAM) as u8;
+
         Self {
             track,
             seed,
@@ -280,8 +305,17 @@ impl SimWorld {
             crash_repair_events: FixedBuf::new_zeroed(),
             crash_hazards: FixedBuf::new_zeroed(),
             crash_marshals: FixedBuf::new_zeroed(),
+            radio_triggers: RadioTriggerBuffer::new_zeroed(),
+            structural_damage: [StructuralDamageState::new(); NUM_CARS],
+            hazard_cooldowns: [HazardCooldownRing::default(); NUM_CARS],
+            race_control_fsm: RaceControlFsm::new(),
+            shield_states: [RuleShieldState::default(); NUM_CARS],
+            pit_states: [CarPitState::default(); NUM_CARS],
+            used_dry_masks,
+            player_team_id,
             next_damage_event_id: 1,
             next_hazard_id: 1,
+            next_radio_trigger_id: 1,
         }
     }
 
@@ -303,6 +337,146 @@ impl SimWorld {
 
     pub fn player_car_id(&self) -> usize {
         self.player_car_id
+    }
+
+    pub fn player_team_id(&self) -> u8 {
+        self.player_team_id
+    }
+
+    pub fn structural_damage(&self, car_idx: usize) -> Option<&StructuralDamageState> {
+        self.structural_damage.get(car_idx)
+    }
+
+    pub fn used_dry_mask(&self, car_idx: usize) -> u8 {
+        self.used_dry_masks.get(car_idx).copied().unwrap_or(0)
+    }
+
+    pub fn race_control_fsm(&self) -> &RaceControlFsm {
+        &self.race_control_fsm
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_radio_trigger(
+        &mut self,
+        team_id: u8,
+        car_id: u8,
+        subject_car_id: u8,
+        kind: RadioTriggerKind,
+        urgency: RadioUrgency,
+        speaker_hint: RadioSpeakerHint,
+        target_compound: u8,
+        value_a: f32,
+        value_b: f32,
+        radio_flags: u8,
+    ) {
+        let tid = self.next_radio_trigger_id;
+        self.next_radio_trigger_id = self.next_radio_trigger_id.wrapping_add(1).max(1);
+        let car_ref = (car_id as usize).min(NUM_CARS - 1);
+        let lap = self.cars[car_ref].lap;
+        let sec_id = (self.cars[car_ref].projection.s / 200.0).floor().max(0.0) as u16;
+        let mut flags = radio_flags;
+        if team_id == self.player_team_id {
+            flags |= TeamRadioTrigger::FLAG_PLAYER_TEAM_PRIORITY;
+        }
+        let _ = self.radio_triggers.push(TeamRadioTrigger {
+            tick: self.tick,
+            trigger_id: tid,
+            value_a,
+            value_b,
+            lap,
+            sector_id: sec_id,
+            team_id,
+            car_id,
+            subject_car_id,
+            kind,
+            urgency,
+            speaker_hint,
+            target_compound,
+            radio_flags: flags,
+            _pad: [0; 8],
+        });
+    }
+
+    pub fn request_player_pit_stop(
+        &mut self,
+        car_idx: usize,
+        req: PitStopRequest,
+    ) -> SimResult<()> {
+        if car_idx >= NUM_CARS {
+            return Err(SimError::InvalidCarIndex(car_idx));
+        }
+        self.pit_states[car_idx].request = Some(req);
+        let team_id = self.cars[car_idx].team_id as u8;
+        self.emit_radio_trigger(
+            team_id,
+            car_idx as u8,
+            car_idx as u8,
+            RadioTriggerKind::PlayerDirectiveAck,
+            RadioUrgency::High,
+            RadioSpeakerHint::RaceEngineer,
+            req.target_compound as u8,
+            if req.change_nose { 7.2 } else { 0.0 },
+            0.0,
+            TeamRadioTrigger::FLAG_REQUIRES_ACK,
+        );
+        Ok(())
+    }
+
+    pub fn cancel_pit_request(&mut self, car_idx: usize) -> SimResult<()> {
+        if car_idx >= NUM_CARS {
+            return Err(SimError::InvalidCarIndex(car_idx));
+        }
+        self.pit_states[car_idx].request = None;
+        Ok(())
+    }
+
+    pub fn execute_pit_stop_now(&mut self, car_idx: usize, req: PitStopRequest) -> SimResult<u16> {
+        if car_idx >= NUM_CARS {
+            return Err(SimError::InvalidCarIndex(car_idx));
+        }
+        let outcome = execute_pit_service(
+            req,
+            &mut self.structural_damage[car_idx],
+            &mut self.crash_impacts[car_idx],
+            2.6 + if req.change_nose { 7.2 } else { 0.0 },
+        );
+        self.cars[car_idx].vehicle.tyres.compound = outcome.fitted_compound;
+        self.cars[car_idx].vehicle.tyres.wear = 0.0;
+        self.cars[car_idx].vehicle.tyres.temp_c =
+            outcome.fitted_compound.optimal_temp_midpoint_c() - 10.0;
+        self.cars[car_idx].pit_stops = self.cars[car_idx].pit_stops.saturating_add(1);
+        self.used_dry_masks[car_idx] |= compound_dry_bit(outcome.fitted_compound);
+        self.pit_states[car_idx].request = None;
+        if outcome.repaired_mask != 0 {
+            self.crash_repair_events.push(PartRepairEvent {
+                repaired_parts_mask: outcome.repaired_mask,
+                car_id: car_idx as u8,
+                flags: 0,
+            });
+        }
+        Ok(outcome.repaired_mask)
+    }
+
+    pub fn set_car_directive_with_ack(
+        &mut self,
+        car_idx: usize,
+        directive: TacticalDirective,
+    ) -> SimResult<()> {
+        self.set_car_directive(car_idx, directive)?;
+        let team_id = self.cars[car_idx].team_id as u8;
+        self.emit_radio_trigger(
+            team_id,
+            car_idx as u8,
+            car_idx as u8,
+            RadioTriggerKind::PlayerDirectiveAck,
+            RadioUrgency::Medium,
+            RadioSpeakerHint::RaceEngineer,
+            u8::MAX,
+            directive.hash_code() as f32,
+            0.0,
+            0,
+        );
+        Ok(())
     }
 
     pub fn set_car_directive(
@@ -533,19 +707,47 @@ impl SimWorld {
         let mut actions = [CarAction::default(); NUM_CARS];
         for (i, action_slot) in actions.iter_mut().enumerate().take(NUM_CARS) {
             if !self.cars[i].dnf {
-                *action_slot = policy.infer(&obs[i], scratch);
+                let raw = policy.infer(&obs[i], scratch);
+                *action_slot = self.apply_rule_shield(i, raw);
             }
         }
         self.step_into(&actions, out);
 
         if let Some(eng) = engineer {
-            for (i, car) in self.cars.iter_mut().enumerate().take(NUM_CARS) {
-                if car.dnf || !eng.should_evaluate(out, i) {
+            let waived = self.race_control.wet_race_declared
+                || self.race_control.flags.global == TrackFlag::RedFlag;
+            for i in 0..NUM_CARS {
+                if self.cars[i].dnf {
                     continue;
                 }
-                match eng.evaluate_car(out, i) {
+                let must_pit = LegalStrategyValidator::must_force_mandatory_pit(
+                    self.used_dry_masks[i],
+                    self.cars[i].lap,
+                    self.total_laps,
+                    waived,
+                );
+                if !must_pit && !eng.should_evaluate(out, i) {
+                    continue;
+                }
+                let decision = if must_pit {
+                    let cur = self.cars[i].vehicle.tyres.compound;
+                    let target = LegalStrategyValidator::enforce_legal_next_compound(
+                        self.used_dry_masks[i],
+                        cur,
+                        cur,
+                        false,
+                    );
+                    EngineerDecision::BoxThisLap {
+                        target_tyre: target,
+                        outlap_directive: self.cars[i].tactical_directive,
+                    }
+                } else {
+                    eng.evaluate_car(out, i)
+                };
+                match decision {
                     EngineerDecision::Hold => {}
                     EngineerDecision::AdjustDirective(dir) => {
+                        let car = &mut self.cars[i];
                         let keep_auto = matches!(car.tactical_directive, TacticalDirective::Auto);
                         if !keep_auto {
                             car.tactical_directive = dir;
@@ -559,34 +761,60 @@ impl SimWorld {
                         target_tyre,
                         outlap_directive,
                     } => {
-                        car.vehicle.tyres.compound = target_tyre;
-                        car.vehicle.tyres.wear = 0.0;
-                        car.vehicle.tyres.temp_c = target_tyre.optimal_temp_midpoint_c() - 10.0;
-                        car.pit_stops = car.pit_stops.saturating_add(1);
-                        let repaired = self.crash_impacts[i].detached_parts_mask
+                        let legal_tyre = LegalStrategyValidator::enforce_legal_next_compound(
+                            self.used_dry_masks[i],
+                            self.cars[i].vehicle.tyres.compound,
+                            target_tyre,
+                            waived,
+                        );
+                        let team_id = self.cars[i].team_id as u8;
+                        let change_nose = (self.crash_impacts[i].detached_parts_mask
                             & (ModularPartSlot::FrontWingMain.mask_bit()
                                 | ModularPartSlot::FrontWingEndplateL.mask_bit()
-                                | ModularPartSlot::FrontWingEndplateR.mask_bit());
-                        if repaired != 0 {
-                            self.crash_impacts[i].detached_parts_mask &= !repaired;
-                            self.crash_impacts[i].blendshapes[0] = 0.0;
-                            self.crash_repair_events.push(PartRepairEvent {
-                                repaired_parts_mask: repaired,
-                                car_id: i as u8,
-                                flags: 0,
-                            });
-                        }
+                                | ModularPartSlot::FrontWingEndplateR.mask_bit()))
+                            != 0;
+                        let repaired = self.execute_pit_stop_now(
+                            i,
+                            PitStopRequest {
+                                target_compound: legal_tyre,
+                                change_nose,
+                            },
+                        );
+                        let _ = repaired;
+                        let car = &mut self.cars[i];
                         let keep_auto = matches!(car.tactical_directive, TacticalDirective::Auto);
                         if !keep_auto {
                             car.tactical_directive = outlap_directive;
                         }
                         car.effective_style_vec =
                             compute_effective_style_vec(car.base_style_vec, outlap_directive, None);
+                        let r_kind = if self.weather.track_wetness >= 0.30 && legal_tyre.is_wet() {
+                            RadioTriggerKind::RainCrossoverCall
+                        } else {
+                            RadioTriggerKind::BoxThisLap
+                        };
+                        self.emit_radio_trigger(
+                            team_id,
+                            i as u8,
+                            i as u8,
+                            r_kind,
+                            RadioUrgency::High,
+                            RadioSpeakerHint::RaceEngineer,
+                            legal_tyre as u8,
+                            if change_nose { 7.2 } else { 0.0 },
+                            0.0,
+                            if r_kind == RadioTriggerKind::RainCrossoverCall {
+                                TeamRadioTrigger::FLAG_WET_CALL
+                            } else {
+                                0
+                            },
+                        );
                     }
                 }
             }
             out.crash.impacts = self.crash_impacts;
             out.crash.repair_events = self.crash_repair_events;
+            out.radio_triggers = self.radio_triggers;
         }
     }
 
@@ -643,6 +871,8 @@ impl SimWorld {
             let drying_line = self.weather.drying_line_dryness;
             let air_temp = self.weather.ambient_temp_c;
             let track_temp = self.weather.track_temp_c;
+            let rho_rel = self.track.air_density_rel;
+            let cooling_fac = self.track.cooling_density_factor;
 
             for i in 0..NUM_CARS {
                 let car = &mut self.cars[i];
@@ -650,7 +880,21 @@ impl SimWorld {
                     continue;
                 }
                 let surface = car.projection.surface_zone;
-                let metrics = car.vehicle.step_substep(
+                let sd = &self.structural_damage[i];
+                let imp = &self.crash_impacts[i];
+                let env = SubstepEnvModifiers {
+                    air_density_rel: rho_rel,
+                    cooling_density_factor: cooling_fac,
+                    k_df_front: sd.k_df_front,
+                    k_df_rear: sd.k_df_rear,
+                    extra_drag_cd: sd.extra_drag_cd,
+                    engine_power_mul: sd.engine_power_mul,
+                    steering_pull_rad: imp.steering_pull_rad,
+                    tyre_wear_mul: sd.tyre_wear_mul,
+                    puncture_grip_mul: sd.worst_puncture_grip_multiplier(imp),
+                    track_grip_mul: self.track.grip_mul_at(car.projection.s),
+                };
+                let metrics = car.vehicle.step_substep_with_env(
                     sanitized[i],
                     SUBSTEP_DT,
                     surface,
@@ -658,7 +902,20 @@ impl SimWorld {
                     drying_line,
                     air_temp,
                     track_temp,
+                    env,
                 );
+                if car.in_pit {
+                    let limit = self.track.pit_lane.pit_speed_limit_mps;
+                    let spd = (car.vehicle.vel[0] * car.vehicle.vel[0]
+                        + car.vehicle.vel[1] * car.vehicle.vel[1])
+                        .sqrt();
+                    if spd > limit && spd > 1e-4 {
+                        let s = limit / spd;
+                        car.vehicle.vel[0] *= s;
+                        car.vehicle.vel[1] *= s;
+                        car.vehicle.speed_mps = limit;
+                    }
+                }
                 if metrics.lockup_intensity > self.last_step_events[i].max_lockup {
                     self.last_step_events[i].max_lockup = metrics.lockup_intensity;
                 }
@@ -763,6 +1020,127 @@ impl SimWorld {
     pub fn observe_car(&self, car_idx: usize) -> CarObservation {
         self.try_observe_car(car_idx)
             .expect("car_idx must be within 0..NUM_CARS")
+    }
+
+    pub fn observe_extended_car(&self, car_idx: usize) -> ExtendedCarObservation {
+        let base = self.observe_car(car_idx);
+        let car = &self.cars[car_idx];
+        let car_sec = (car.projection.s / 200.0).floor().max(0.0) as u16;
+        let num_sec = (self.track.total_length / 200.0).ceil().max(1.0) as u16;
+        let mut best_dist: Option<f32> = None;
+        let mut best_lat = 0.0_f32;
+        let mut best_r = 0.0_f32;
+        let mut best_kind = 0.0_f32;
+
+        for h in self.crash_hazards.as_slice() {
+            if h.id == NO_HAZARD || (h.flags & TrackHazard::CLEARED_THIS_TICK) != 0 {
+                continue;
+            }
+            if sector_distance(h.sector_id, car_sec, num_sec) > 2 {
+                continue;
+            }
+            let ahead = (h.spline_s - car.projection.s).rem_euclid(self.track.total_length);
+            if ahead > 0.0
+                && ahead <= HAZARD_LOOKAHEAD_MAX_M
+                && best_dist.map(|d| ahead < d).unwrap_or(true)
+            {
+                best_dist = Some(ahead);
+                best_lat = (h.lateral_u / 8.0).clamp(-1.0, 1.0);
+                best_r = h.radius_m;
+                best_kind = match h.kind {
+                    HazardKind::DetachedWingOrBody => 0.33,
+                    HazardKind::SharpCarbonField => 0.67,
+                    HazardKind::StrandedCar => 1.0,
+                };
+            }
+        }
+        let sd = &self.structural_damage[car_idx];
+        let df_ratio = 0.5 * (sd.k_df_front + sd.k_df_rear);
+        ExtendedCarObservation::from_base_and_context(
+            &base,
+            best_dist,
+            best_lat,
+            best_r,
+            best_kind,
+            self.crash_impacts[car_idx].steering_pull_rad,
+            df_ratio,
+            self.track.air_density_rel,
+        )
+    }
+
+    pub fn apply_rule_shield(&mut self, car_idx: usize, raw: CarAction) -> CarAction {
+        let car = &self.cars[car_idx];
+        let heading_err = wrap_pi(car.vehicle.yaw - car.projection.heading_rad);
+        let len = self.track.total_length;
+        let mut car_ahead_dist = 500.0_f32;
+        let mut min_traffic = 500.0_f32;
+        for (j, other) in self.cars.iter().enumerate() {
+            if j == car_idx || other.dnf {
+                continue;
+            }
+            let ds = (other.projection.s - car.projection.s).rem_euclid(len);
+            if ds > 0.0 && ds < car_ahead_dist {
+                car_ahead_dist = ds;
+            }
+            let d = ds.min(len - ds);
+            if d < min_traffic {
+                min_traffic = d;
+            }
+        }
+        let sec_idx = (car.sector.saturating_sub(1) as usize).min(2);
+        let sector_yellow =
+            self.race_control.flags.sectors[sec_idx] != crate::telemetry::SectorFlag::Clear;
+        let sec_200 = (car.projection.s / 200.0).floor().max(0.0) as u16;
+        let active_marshal =
+            RuleShield::active_marshal_lat_for_sector(&self.crash_marshals, sec_200, &self.track);
+
+        let ctx = ShieldContext {
+            speed_mps: car.vehicle.speed_mps,
+            lateral_offset: car.projection.lateral_offset,
+            s_distance: car.projection.s,
+            heading_err_rad: heading_err,
+            in_pit: car.in_pit,
+            pit_requested: self.pit_states[car_idx].request.is_some(),
+            blue_flag_active: car.blue_flag_active,
+            global_flag: self.race_control.flags.global,
+            sector_yellow,
+            car_ahead_dist_m: car_ahead_dist,
+            min_traffic_dist_m: min_traffic,
+            v_ref_mps: 65.0,
+            active_marshal_on_sector: active_marshal,
+        };
+        let action = RuleShield::filter_action(
+            &mut self.shield_states[car_idx],
+            raw,
+            &ctx,
+            &self.track,
+            FIXED_DT,
+        );
+        if self.shield_states[car_idx].recovery_phase == crate::rules::RecoveryPhase::StrandedDnf
+            && !self.cars[car_idx].dnf
+        {
+            self.cars[car_idx].dnf = true;
+            self.cars[car_idx].vehicle.vel = [0.0, 0.0];
+            self.cars[car_idx].vehicle.speed_mps = 0.0;
+            let s_m = self.cars[car_idx].projection.s;
+            let lat_u = self.cars[car_idx].projection.lateral_offset;
+            let sample = self.track.sample_at_s(s_m);
+            let pos = self.cars[car_idx].vehicle.pos;
+            let sec_id = (s_m / 200.0).floor().max(0.0) as u16;
+            let team_id = self.cars[car_idx].team_id as u8;
+            self.spawn_hazard_and_assign_marshal(
+                s_m,
+                lat_u,
+                [pos[0], sample.elevation, -pos[1]],
+                [0.0; 3],
+                sec_id,
+                HazardKind::StrandedCar,
+                team_id,
+                NO_SLOT,
+                1.0,
+            );
+        }
+        action
     }
 
     pub fn observe_all(&self) -> [CarObservation; NUM_CARS] {
@@ -877,6 +1255,49 @@ impl SimWorld {
             mix_u64(&mut h, c.dnf as u64);
             mix_f32(&mut h, c.penalty_sec);
             mix_f32(&mut h, c.total_distance_m);
+            mix_f32(&mut h, c.vehicle.brake_temp_c);
+        }
+
+        // Sprint 4 state coverage: Race Control FSM, used dry compounds, crash telemetry,
+        // hazards, marshals, and radio triggers.
+        mix_u64(&mut h, self.race_control.flags.global as u64);
+        for &sf in &self.race_control.flags.sectors {
+            mix_u64(&mut h, sf as u64);
+        }
+        mix_u64(&mut h, self.race_control.safety_car_active as u64);
+        mix_f32(&mut h, self.race_control.vsc_delta_target_sec);
+        for i in 0..NUM_CARS {
+            mix_u64(&mut h, self.used_dry_masks[i] as u64);
+            let imp = &self.crash_impacts[i];
+            mix_u64(&mut h, imp.detached_parts_mask as u64);
+            mix_u64(&mut h, imp.active_puncture_mask as u64);
+            mix_u64(&mut h, imp.tethered_wheels_mask as u64);
+            mix_f32(&mut h, imp.steering_pull_rad);
+            for &bs in &imp.blendshapes {
+                mix_f32(&mut h, bs);
+            }
+        }
+        mix_u64(&mut h, self.crash_hazards.len() as u64);
+        mix_u64(&mut h, self.crash_hazards.dropped_count as u64);
+        for hz in self.crash_hazards.as_slice() {
+            mix_u64(&mut h, hz.id as u64);
+            mix_u64(&mut h, hz.kind as u64);
+            mix_u64(&mut h, hz.hit_count as u64);
+            mix_u64(&mut h, hz.flags as u64);
+            mix_f32(&mut h, hz.world_pos[0]);
+            mix_f32(&mut h, hz.world_pos[1]);
+            mix_f32(&mut h, hz.world_pos[2]);
+        }
+        mix_u64(&mut h, self.crash_marshals.len() as u64);
+        for ms in self.crash_marshals.as_slice() {
+            mix_u64(&mut h, ms.target_hazard_id as u64);
+            mix_u64(&mut h, ms.state as u64);
+            mix_f32(&mut h, ms.action_progress);
+        }
+        mix_u64(&mut h, self.radio_triggers.len() as u64);
+        for rt in self.radio_triggers.as_slice() {
+            mix_u64(&mut h, rt.trigger_id as u64);
+            mix_u64(&mut h, rt.kind as u64);
         }
         h
     }
@@ -1018,7 +1439,7 @@ impl SimWorld {
                         self.cars[j].vehicle.damage_flags |= DAMAGE_SUSPENSION;
                     }
                     if impact_speed > 3.5 {
-                        self.record_car_pair_impact(
+                        let (e_eff, any_detach) = self.record_car_pair_impact(
                             i,
                             j,
                             best_n,
@@ -1026,6 +1447,24 @@ impl SimWorld {
                             hit_front_i,
                             hit_front_j,
                         );
+                        if any_detach {
+                            let max_sep = e_eff.min(0.14) * impact_speed;
+                            let rvx2 = self.cars[j].vehicle.vel[0] - self.cars[i].vehicle.vel[0];
+                            let rvy2 = self.cars[j].vehicle.vel[1] - self.cars[i].vehicle.vel[1];
+                            let v_sep = rvx2 * best_n[0] + rvy2 * best_n[1];
+                            if v_sep > max_sep {
+                                let excess = v_sep - max_sep;
+                                let inv_sum = inv_mi + inv_mj;
+                                self.cars[i].vehicle.vel[0] +=
+                                    best_n[0] * excess * (inv_mi / inv_sum);
+                                self.cars[i].vehicle.vel[1] +=
+                                    best_n[1] * excess * (inv_mi / inv_sum);
+                                self.cars[j].vehicle.vel[0] -=
+                                    best_n[0] * excess * (inv_mj / inv_sum);
+                                self.cars[j].vehicle.vel[1] -=
+                                    best_n[1] * excess * (inv_mj / inv_sum);
+                            }
+                        }
                     }
                 }
             }
@@ -1151,7 +1590,19 @@ impl SimWorld {
         for (i, (impact_speed, inward_n, s_pos, hit_right)) in barrier_hits.into_iter().enumerate()
         {
             if impact_speed > 3.5 {
-                self.record_barrier_impact(i, inward_n, s_pos, impact_speed, hit_right);
+                let (e_eff, part_detached) =
+                    self.record_barrier_impact(i, inward_n, s_pos, impact_speed, hit_right);
+                if part_detached {
+                    let max_rebound = e_eff.min(0.14) * impact_speed;
+                    let v = &mut self.cars[i].vehicle;
+                    let vn_after = v.vel[0] * inward_n[0] + v.vel[1] * inward_n[1];
+                    if vn_after > max_rebound {
+                        let excess = vn_after - max_rebound;
+                        v.vel[0] -= inward_n[0] * excess;
+                        v.vel[1] -= inward_n[1] * excess;
+                        v.speed_mps = (v.vel[0] * v.vel[0] + v.vel[1] * v.vel[1]).sqrt();
+                    }
+                }
             }
         }
     }
@@ -1401,11 +1852,22 @@ impl SimWorld {
     fn begin_crash_tick(&mut self) {
         self.crash_damage_events.clear();
         self.crash_repair_events.clear();
-        for impact in &mut self.crash_impacts {
+        self.radio_triggers.clear();
+        for i in 0..NUM_CARS {
+            self.hazard_cooldowns[i].tick(FIXED_DT);
+            let impact = &mut self.crash_impacts[i];
             impact.impact_g_local[0] *= 0.80;
             impact.impact_g_local[1] *= 0.80;
             impact.impact_g_local[2] *= 0.80;
             impact.floor_scrape_intensity *= 0.88;
+            if !self.cars[i].dnf {
+                self.structural_damage[i].step_ongoing(
+                    impact,
+                    FIXED_DT,
+                    self.cars[i].vehicle.speed_mps,
+                    self.track.cooling_density_factor,
+                );
+            }
         }
         for h in self.crash_hazards.as_mut_slice() {
             h.flags &= !(TrackHazard::DEFLECTED_THIS_TICK | TrackHazard::CLEARED_THIS_TICK);
@@ -1420,12 +1882,14 @@ impl SimWorld {
         impact_speed: f32,
         hit_front_a: bool,
         hit_front_b: bool,
-    ) {
+    ) -> (f32, bool) {
+        let mut min_e_eff = 1.0_f32;
+        let mut any_detached = false;
         let mass_a = self.cars[car_a].vehicle.mass_kg();
         let mass_b = self.cars[car_b].vehicle.mass_kg();
         let reduced_mass = (mass_a * mass_b) / (mass_a + mass_b).max(1.0);
         let energy_j = 0.5 * reduced_mass * impact_speed * impact_speed;
-        let g_mag = (impact_speed / (SUBSTEP_DT * 9.81 * 6.0)).clamp(0.0, 45.0);
+        let g_mag = (impact_speed / (SUBSTEP_DT * 9.81 * 6.0)).clamp(0.0, MAX_IMPACT_G_LOCAL);
 
         let pos_a = self.cars[car_a].vehicle.pos;
         let pos_b = self.cars[car_b].vehicle.pos;
@@ -1438,18 +1902,20 @@ impl SimWorld {
         let impact_pos = [mid_x, elev + 0.45, -mid_y];
         let impact_normal = [normal_a_to_b[0], 0.0, -normal_a_to_b[1]];
         let sector_id = (self.cars[car_a].projection.s / 200.0).floor().max(0.0) as u16;
+        let cooling_fac = self.track.cooling_density_factor;
 
         let pairs = [
-            (car_a, car_b, hit_front_a, impact_normal),
+            (car_a, car_b, hit_front_a, impact_normal, normal_a_to_b),
             (
                 car_b,
                 car_a,
                 hit_front_b,
                 [-impact_normal[0], 0.0, -impact_normal[2]],
+                [-normal_a_to_b[0], -normal_a_to_b[1]],
             ),
         ];
 
-        for (cid, other, hit_front, n_xyz) in pairs {
+        for (cid, other, hit_front, n_xyz, n_2d) in pairs {
             let yaw = self.cars[cid].vehicle.yaw;
             let (sy, cy) = yaw.sin_cos();
             let g_long = (n_xyz[0] * cy - n_xyz[2] * sy) * g_mag;
@@ -1458,55 +1924,88 @@ impl SimWorld {
             let team_id = self.cars[cid].team_id as u8;
             let spline_s = self.cars[cid].projection.s;
             let lat_u = self.cars[cid].projection.lateral_offset;
-            let slot = if hit_front {
+            let is_wheel_hit = impact_speed > 9.0 && g_lat.abs() > g_long.abs() * 0.65;
+            let surface = if is_wheel_hit {
+                ImpactSurface::CarWheel
+            } else {
+                ImpactSurface::CarBody
+            };
+            let slot = if is_wheel_hit {
+                if hit_front {
+                    if g_lat < 0.0 {
+                        ModularPartSlot::WheelFL
+                    } else {
+                        ModularPartSlot::WheelFR
+                    }
+                } else if g_lat < 0.0 {
+                    ModularPartSlot::WheelRL
+                } else {
+                    ModularPartSlot::WheelRR
+                }
+            } else if hit_front {
                 ModularPartSlot::FrontWingMain
             } else {
                 ModularPartSlot::RearWingAssembly
             };
 
+            let res = self.structural_damage[cid].apply_impact(
+                &mut self.crash_impacts[cid],
+                slot.as_u8() as usize,
+                energy_j,
+                surface,
+                impact_speed,
+                0.25,
+                cooling_fac,
+            );
+
+            // BeamNG contact torque & sliding impulse
+            let tangent_2d = [-n_2d[1], n_2d[0]];
+            let v_t = vel[0] * tangent_2d[0] + vel[1] * tangent_2d[1];
+            let (j_n, j_t) = compute_impact_impulses(
+                impact_speed,
+                v_t * 0.15,
+                reduced_mass,
+                res.effective_restitution,
+            );
+            let r_xy = [
+                mid_x - self.cars[cid].vehicle.pos[0],
+                mid_y - self.cars[cid].vehicle.pos[1],
+            ];
+            let j_xy = [
+                n_2d[0] * j_n + tangent_2d[0] * j_t,
+                n_2d[1] * j_n + tangent_2d[1] * j_t,
+            ];
+            let d_omega = contact_torque_delta_omega(r_xy, j_xy);
+            self.cars[cid].vehicle.yaw_rate =
+                (self.cars[cid].vehicle.yaw_rate + d_omega * 0.02).clamp(-4.5, 4.5);
+
             let imp = &mut self.crash_impacts[cid];
-            imp.impact_g_local[0] = (imp.impact_g_local[0] + g_lat).clamp(-50.0, 50.0);
-            imp.impact_g_local[2] = (imp.impact_g_local[2] + g_long).clamp(-50.0, 50.0);
+            imp.impact_g_local[0] =
+                (imp.impact_g_local[0] + g_lat).clamp(-MAX_IMPACT_G_LOCAL, MAX_IMPACT_G_LOCAL);
+            imp.impact_g_local[2] =
+                (imp.impact_g_local[2] + g_long).clamp(-MAX_IMPACT_G_LOCAL, MAX_IMPACT_G_LOCAL);
             imp.floor_scrape_intensity = imp
                 .floor_scrape_intensity
                 .max((impact_speed / 18.0).clamp(0.15, 1.0));
 
             let mut flags = 0_u8;
-            let mut shards = 0_u8;
-            let deform = (impact_speed / 28.0).clamp(0.05, 1.0);
-            if hit_front {
-                imp.blendshapes[0] = imp.blendshapes[0].max(deform);
-            } else {
-                imp.blendshapes[3] = imp.blendshapes[3].max(deform * 0.9);
-            }
-            if g_lat.abs() > 4.0 {
-                let side_idx = if g_lat < 0.0 { 1 } else { 2 };
-                imp.blendshapes[side_idx] = imp.blendshapes[side_idx].max(deform * 0.85);
-            }
-
-            if impact_speed > 9.0 {
-                imp.detached_parts_mask |= slot.mask_bit();
+            if res.part_detached {
                 flags |= DamageEvent::PART_DETACHED;
-                shards = (impact_speed * 0.35).clamp(2.0, 8.0) as u8;
+                any_detached = true;
             }
-            if impact_speed > 13.0 {
-                let wheel_idx = if hit_front { 0 } else { 2 };
-                imp.wheel_camber_offset_rad[wheel_idx] =
-                    (imp.wheel_camber_offset_rad[wheel_idx] + 0.065).clamp(-0.22, 0.22);
-                imp.wheel_toe_offset_rad[wheel_idx] =
-                    (imp.wheel_toe_offset_rad[wheel_idx] + 0.045).clamp(-0.18, 0.18);
-                imp.steering_pull_rad =
-                    (imp.steering_pull_rad + 0.03 * g_lat.signum()).clamp(-0.15, 0.15);
-                imp.coolant_smoke_intensity = imp.coolant_smoke_intensity.max(0.45);
-                imp.active_puncture_mask |= 1 << wheel_idx;
-                imp.wheel_puncture_severity[wheel_idx] =
-                    imp.wheel_puncture_severity[wheel_idx].max(140);
+            min_e_eff = min_e_eff.min(res.effective_restitution);
+            if res.caused_puncture {
                 flags |= DamageEvent::CAUSED_PUNCTURE;
             }
-            if impact_speed > 20.0 {
-                imp.tethered_wheels_mask |= 1 << if hit_front { 0 } else { 2 };
-                imp.oil_smoke_intensity = imp.oil_smoke_intensity.max(0.55);
-                flags |= DamageEvent::TRIGGERS_WHEEL_TETHER | DamageEvent::WHEEL_LAUNCH_IMPULSE;
+            if res.triggers_wheel_tether {
+                flags |= DamageEvent::TRIGGERS_WHEEL_TETHER;
+                // Mark tethered wheel physically; caller handles retirement in severe sustained crashes.
+                if energy_j > 160_000.0 {
+                    self.cars[cid].dnf = true;
+                }
+            }
+            if res.wheel_launch {
+                flags |= DamageEvent::WHEEL_LAUNCH_IMPULSE;
             }
 
             let event_id = self.next_damage_event_id;
@@ -1526,8 +2025,8 @@ impl SimWorld {
                 other_car_id: other as u8,
                 team_id,
                 slot: slot.as_u8(),
-                surface: ImpactSurface::CarBody,
-                spawn_shard_count: shards,
+                surface,
+                spawn_shard_count: res.shard_count,
                 flags,
                 _pad: [0; 7],
             });
@@ -1546,10 +2045,29 @@ impl SimWorld {
                     },
                     team_id,
                     slot.as_u8(),
-                    deform,
+                    (impact_speed / 28.0).clamp(0.15, 1.0),
+                );
+            }
+            if impact_speed > 12.0 {
+                self.emit_radio_trigger(
+                    team_id,
+                    cid as u8,
+                    other as u8,
+                    if res.leaked_coolant || res.damaged_pu {
+                        RadioTriggerKind::WoundedCarReport
+                    } else {
+                        RadioTriggerKind::PostCrashCheck
+                    },
+                    RadioUrgency::Critical,
+                    RadioSpeakerHint::RaceEngineer,
+                    u8::MAX,
+                    impact_speed,
+                    energy_j,
+                    TeamRadioTrigger::FLAG_SAFETY_CRITICAL,
                 );
             }
         }
+        (min_e_eff, any_detached)
     }
 
     fn record_barrier_impact(
@@ -1559,10 +2077,10 @@ impl SimWorld {
         s_pos: f32,
         impact_speed: f32,
         hit_right: bool,
-    ) {
+    ) -> (f32, bool) {
         let mass = self.cars[car_idx].vehicle.mass_kg();
         let energy_j = 0.5 * mass * impact_speed * impact_speed;
-        let g_mag = (impact_speed / (SUBSTEP_DT * 9.81 * 5.0)).clamp(0.0, 60.0);
+        let g_mag = (impact_speed / (SUBSTEP_DT * 9.81 * 5.0)).clamp(0.0, MAX_IMPACT_G_LOCAL);
         let pos = self.cars[car_idx].vehicle.pos;
         let vel = self.cars[car_idx].vehicle.vel;
         let yaw = self.cars[car_idx].vehicle.yaw;
@@ -1571,60 +2089,57 @@ impl SimWorld {
         let impact_normal = [inward_n[0], 0.0, -inward_n[1]];
         let sector_id = (s_pos / 200.0).floor().max(0.0) as u16;
         let team_id = self.cars[car_idx].team_id as u8;
-        let is_tecpro = sample.curvature.abs() > 0.008;
-        let surface = if is_tecpro {
-            ImpactSurface::TecproBarrier
-        } else {
-            ImpactSurface::ArmcoBarrier
+        let bkind = self.track.barrier_kind_at(s_pos, hit_right);
+        let surface = match bkind {
+            crate::track::BarrierKind::Tecpro => ImpactSurface::TecproBarrier,
+            crate::track::BarrierKind::Concrete => ImpactSurface::ConcreteBarrier,
+            crate::track::BarrierKind::Armco => ImpactSurface::ArmcoBarrier,
         };
-        let tecpro_comp = if is_tecpro {
-            (impact_speed / 45.0).clamp(0.0, 0.85)
-        } else {
-            0.0
-        };
+        if surface == ImpactSurface::TecproBarrier && energy_j > 95_000.0 {
+            self.race_control_fsm.record_critical_tecpro_hit();
+        }
 
         let (sy, cy) = yaw.sin_cos();
         let g_long = (impact_normal[0] * cy - impact_normal[2] * sy) * g_mag;
         let g_lat = (impact_normal[0] * (-sy) - impact_normal[2] * cy) * g_mag;
-        let deform = (impact_speed / 24.0).clamp(0.08, 1.0);
-        let slot = if hit_right {
+        let slot = if impact_speed > 10.0 {
+            ModularPartSlot::FrontWingMain
+        } else if hit_right {
             ModularPartSlot::FrontWingEndplateR
         } else {
             ModularPartSlot::FrontWingEndplateL
         };
+        let cooling_fac = self.track.cooling_density_factor;
+
+        let res = self.structural_damage[car_idx].apply_impact(
+            &mut self.crash_impacts[car_idx],
+            slot.as_u8() as usize,
+            energy_j,
+            surface,
+            impact_speed,
+            0.15,
+            cooling_fac,
+        );
 
         let imp = &mut self.crash_impacts[car_idx];
-        imp.impact_g_local[0] = (imp.impact_g_local[0] + g_lat).clamp(-60.0, 60.0);
-        imp.impact_g_local[2] = (imp.impact_g_local[2] + g_long).clamp(-60.0, 60.0);
-        imp.blendshapes[0] = imp.blendshapes[0].max(deform);
-        imp.blendshapes[if hit_right { 2 } else { 1 }] =
-            imp.blendshapes[if hit_right { 2 } else { 1 }].max(deform * 0.8);
+        imp.impact_g_local[0] =
+            (imp.impact_g_local[0] + g_lat).clamp(-MAX_IMPACT_G_LOCAL, MAX_IMPACT_G_LOCAL);
+        imp.impact_g_local[2] =
+            (imp.impact_g_local[2] + g_long).clamp(-MAX_IMPACT_G_LOCAL, MAX_IMPACT_G_LOCAL);
         imp.floor_scrape_intensity = imp
             .floor_scrape_intensity
             .max((impact_speed / 14.0).clamp(0.25, 1.0));
 
         let mut flags = 0_u8;
-        let mut shards = 0_u8;
-        if impact_speed > 8.0 {
-            imp.detached_parts_mask |= ModularPartSlot::FrontWingMain.mask_bit() | slot.mask_bit();
+        if res.part_detached {
             flags |= DamageEvent::PART_DETACHED;
-            shards = (impact_speed * 0.4).clamp(3.0, 10.0) as u8;
         }
-        if impact_speed > 14.0 {
-            let w = if hit_right { 1 } else { 0 };
-            imp.wheel_camber_offset_rad[w] =
-                (imp.wheel_camber_offset_rad[w] + 0.08).clamp(-0.26, 0.26);
-            imp.wheel_toe_offset_rad[w] = (imp.wheel_toe_offset_rad[w] - 0.06).clamp(-0.22, 0.22);
-            imp.coolant_smoke_intensity = imp.coolant_smoke_intensity.max(0.6);
-            imp.oil_smoke_intensity = imp.oil_smoke_intensity.max(0.35);
-            imp.active_puncture_mask |= 1 << w;
-            imp.wheel_puncture_severity[w] = imp.wheel_puncture_severity[w].max(180);
+        if res.caused_puncture {
             flags |= DamageEvent::CAUSED_PUNCTURE;
         }
-        if impact_speed > 22.0 {
-            let w = if hit_right { 1 } else { 0 };
-            imp.tethered_wheels_mask |= 1 << w;
+        if res.triggers_wheel_tether {
             flags |= DamageEvent::TRIGGERS_WHEEL_TETHER;
+            self.cars[car_idx].dnf = true;
         }
 
         let event_id = self.next_damage_event_id;
@@ -1638,14 +2153,14 @@ impl SimWorld {
             car_vel: [vel[0], 0.0, -vel[1]],
             impact_energy_j: energy_j,
             relative_speed_mps: impact_speed,
-            tecpro_compression_m: tecpro_comp,
+            tecpro_compression_m: res.tecpro_comp_m,
             sector_id,
             car_id: car_idx as u8,
             other_car_id: NO_CAR,
             team_id,
             slot: slot.as_u8(),
             surface,
-            spawn_shard_count: shards,
+            spawn_shard_count: res.shard_count,
             flags,
             _pad: [0; 7],
         });
@@ -1660,9 +2175,24 @@ impl SimWorld {
                 HazardKind::DetachedWingOrBody,
                 team_id,
                 slot.as_u8(),
-                deform,
+                (impact_speed / 24.0).clamp(0.08, 1.0),
             );
         }
+        if impact_speed > 10.0 {
+            self.emit_radio_trigger(
+                team_id,
+                car_idx as u8,
+                NO_CAR,
+                RadioTriggerKind::PostCrashCheck,
+                RadioUrgency::Critical,
+                RadioSpeakerHint::RaceEngineer,
+                u8::MAX,
+                impact_speed,
+                energy_j,
+                TeamRadioTrigger::FLAG_SAFETY_CRITICAL,
+            );
+        }
+        (res.effective_restitution, res.part_detached)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1744,86 +2274,102 @@ impl SimWorld {
 
     fn update_crash_hazards_and_marshals(&mut self) {
         let dt = FIXED_DT;
-        let len = self.crash_marshals.len();
-        for i in 0..len {
-            let mut m = self.crash_marshals.items[i];
-            if m.target_hazard_id == NO_HAZARD {
+        let num_sectors = (self.track.total_length / 200.0).ceil().max(1.0) as u16;
+        step_ballistic_hazards(&mut self.crash_hazards, dt);
+
+        // Evaluate local-sector TrackHazard interactions ("It Affects Others") zero-heap.
+        let mut puncture_alerts: [(u8, u8, u8, f32); NUM_CARS] = [(0, 0, 0, 0.0); NUM_CARS];
+        let mut puncture_alert_len = 0_usize;
+        for i in 0..NUM_CARS {
+            if self.cars[i].dnf || self.cars[i].in_pit {
                 continue;
             }
-            let hazard_opt = self
-                .crash_hazards
-                .as_slice()
-                .iter()
-                .position(|h| h.id == m.target_hazard_id);
-            let Some(h_idx) = hazard_opt else {
-                m.state = MarshalState::IdleAtPost;
-                m.move_speed_mps = 0.0;
-                m.carrying_slot = NO_SLOT;
-                self.crash_marshals.items[i] = m;
-                continue;
-            };
-            let h = &mut self.crash_hazards.items[h_idx];
-            match m.state {
-                MarshalState::IdleAtPost => {}
-                MarshalState::WaitingSafeGap => {
-                    m.action_progress += dt * 0.65;
-                    if m.action_progress >= 1.0 {
-                        m.action_progress = 0.0;
-                        m.state = MarshalState::EnteringTrack;
-                        m.move_speed_mps = 5.2;
-                    }
-                }
-                MarshalState::EnteringTrack => {
-                    let dx = h.world_pos[0] - m.world_pos[0];
-                    let dz = h.world_pos[2] - m.world_pos[2];
-                    let dist = (dx * dx + dz * dz).sqrt();
-                    if dist <= 1.1 {
-                        m.state = MarshalState::ClearingHazard;
-                        m.move_speed_mps = 0.0;
-                        m.action_progress = 0.0;
-                    } else {
-                        let step = (m.move_speed_mps * dt).min(dist);
-                        m.world_pos[0] += (dx / dist) * step;
-                        m.world_pos[2] += (dz / dist) * step;
-                        m.facing_yaw_rad = (-dz).atan2(dx);
-                    }
-                }
-                MarshalState::ClearingHazard => {
-                    m.action_progress += dt * 0.45;
-                    if m.action_progress >= 0.5 && m.carrying_slot == NO_SLOT {
-                        m.carrying_slot = h.origin_slot;
-                        m.carrying_team_id = h.origin_team_id;
-                    }
-                    if m.action_progress >= 1.0 {
-                        h.flags |= TrackHazard::CLEARED_THIS_TICK;
-                        m.state = MarshalState::ExitingTrack;
-                        m.move_speed_mps = 4.6;
-                        m.action_progress = 0.0;
-                    }
-                }
-                MarshalState::ExitingTrack => {
-                    let sample = self.track.sample_at_s(h.spline_s);
-                    let post_lat = sample.barrier_right + 1.5;
-                    let tx = sample.pos[0] + sample.normal[0] * post_lat;
-                    let tz = -(sample.pos[1] + sample.normal[1] * post_lat);
-                    let dx = tx - m.world_pos[0];
-                    let dz = tz - m.world_pos[2];
-                    let dist = (dx * dx + dz * dz).sqrt();
-                    if dist <= 0.6 {
-                        m.state = MarshalState::IdleAtPost;
-                        m.move_speed_mps = 0.0;
-                        m.carrying_slot = NO_SLOT;
-                        m.target_hazard_id = NO_HAZARD;
-                    } else {
-                        let step = (m.move_speed_mps * dt).min(dist);
-                        m.world_pos[0] += (dx / dist) * step;
-                        m.world_pos[2] += (dz / dist) * step;
-                        m.facing_yaw_rad = (-dz).atan2(dx);
-                    }
+            let sample = self.track.sample_at_s(self.cars[i].projection.s);
+            let pos_xyz = [
+                self.cars[i].vehicle.pos[0],
+                sample.elevation,
+                -self.cars[i].vehicle.pos[1],
+            ];
+            let sec_id = (self.cars[i].projection.s / 200.0).floor().max(0.0) as u16;
+            let outcome = evaluate_car_hazards(
+                self.tick,
+                i,
+                self.cars[i].team_id as u8,
+                pos_xyz,
+                self.cars[i].vehicle.vel,
+                self.cars[i].vehicle.speed_mps,
+                sec_id,
+                self.cars[i].projection.s,
+                self.cars[i].projection.lateral_offset,
+                self.cars[i].vehicle.tyres.wear,
+                num_sectors,
+                &self.track,
+                &mut self.crash_hazards,
+                &mut self.structural_damage[i],
+                &mut self.crash_impacts[i],
+                &mut self.crash_damage_events,
+                &mut self.hazard_cooldowns,
+                &mut self.rng,
+                &mut self.next_damage_event_id,
+                &mut self.next_hazard_id,
+            );
+            if let Some(hit) = outcome {
+                if hit.caused_puncture && puncture_alert_len < NUM_CARS {
+                    puncture_alerts[puncture_alert_len] = (
+                        self.cars[i].team_id as u8,
+                        i as u8,
+                        if hit.sudden_blowout { 1 } else { 0 },
+                        self.cars[i].vehicle.speed_mps,
+                    );
+                    puncture_alert_len += 1;
                 }
             }
-            self.crash_marshals.items[i] = m;
         }
+        for &(team_id, cid, blowout, spd) in puncture_alerts.iter().take(puncture_alert_len) {
+            self.emit_radio_trigger(
+                team_id,
+                cid,
+                cid,
+                RadioTriggerKind::PunctureOrBlowoutAlert,
+                RadioUrgency::Critical,
+                RadioSpeakerHint::Driver,
+                u8::MAX,
+                blowout as f32,
+                spd,
+                TeamRadioTrigger::FLAG_SAFETY_CRITICAL,
+            );
+        }
+
+        // Step Race Control FSM & Marshal FSM
+        let leader_done = self
+            .cars
+            .iter()
+            .zip(self.last_step_events.iter())
+            .any(|(c, e)| c.position == 1 && e.completed_lap);
+        self.race_control_fsm.step_flags(
+            dt,
+            &self.track,
+            &self.crash_hazards,
+            self.weather.track_wetness,
+            leader_done,
+            &mut self.race_control.flags,
+            &mut self.race_control.safety_car_active,
+            &mut self.race_control.vsc_delta_target_sec,
+        );
+        let car_s_spd: [(f32, f32, bool); NUM_CARS] = std::array::from_fn(|i| {
+            (
+                self.cars[i].projection.s,
+                self.cars[i].vehicle.speed_mps,
+                self.cars[i].dnf,
+            )
+        });
+        self.race_control_fsm.step_marshals(
+            dt,
+            &self.track,
+            &mut self.crash_hazards,
+            &mut self.crash_marshals,
+            &car_s_spd,
+        );
     }
 
     pub fn snapshot_telemetry(&self) -> TelemetryFrame {
@@ -1862,6 +2408,7 @@ impl SimWorld {
             hazards: self.crash_hazards,
             marshals: self.crash_marshals,
         };
+        out.radio_triggers = self.radio_triggers;
 
         for (dst, c) in out.cars.iter_mut().zip(self.cars.iter()) {
             let sample = self.track.sample_at_s(c.projection.s);
@@ -1974,6 +2521,7 @@ impl SimWorld {
                 hazards: self.crash_hazards,
                 marshals: self.crash_marshals,
             },
+            radio_triggers: self.radio_triggers,
         }
     }
 }

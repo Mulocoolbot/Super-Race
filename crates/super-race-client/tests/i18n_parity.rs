@@ -102,42 +102,57 @@ fn ui_sources_have_zero_hardcoded_text_literals() {
     let mut id_flat = BTreeMap::new();
     flatten_json(&id_val, "", &mut id_flat);
     let id_keys: BTreeSet<_> = id_flat.keys().cloned().collect();
-    let allowed_arg_names: BTreeSet<&str> =
-        ["value", "current", "total", "pos", "speed", "temp", "count"]
-            .into_iter()
-            .collect();
+    let allowed_arg_names: BTreeSet<&str> = [
+        "value", "current", "total", "pos", "speed", "temp", "count", "laps", "length", "alt",
+        "offset", "prob", "lap", "round", "pts", "gap", "bias", "num", "code", "scale", "sector",
+    ]
+    .into_iter()
+    .collect();
 
-    let ui_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+    let allowed_cockpit_tech: BTreeSet<&str> = [
+        "shaders/visor_rain.wgsl",
+        "models/3d/cockpit_fpv_hero.glb#Scene0",
+        "wheel_mfd_rt",
+        "mirror_rt",
+    ]
+    .into_iter()
+    .collect();
+
     let mut scanned = 0usize;
-    for entry in fs::read_dir(&ui_dir).expect("read src/ui") {
-        let path = entry.expect("entry").path();
-        if path.extension().and_then(|s| s.to_str()) != Some("rs") {
-            continue;
-        }
-        scanned += 1;
-        let src = fs::read_to_string(&path).expect("read ui file");
-        for (line_idx, line) in src.lines().enumerate() {
-            let trimmed = line.trim();
-            if trimmed.starts_with("//") {
+    for dir_name in ["src/ui", "src/cockpit"] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir_name);
+        for entry in fs::read_dir(&dir).expect("read source dir") {
+            let path = entry.expect("entry").path();
+            if path.extension().and_then(|s| s.to_str()) != Some("rs") {
                 continue;
             }
-            let mut rest = trimmed;
-            while let Some(q1) = rest.find('"') {
-                let after = &rest[q1 + 1..];
-                let Some(q2) = after.find('"') else { break };
-                let lit = &after[..q2];
-                rest = &after[q2 + 1..];
-                if lit.is_empty() {
+            scanned += 1;
+            let src = fs::read_to_string(&path).expect("read source file");
+            for (line_idx, line) in src.lines().enumerate() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("//") {
                     continue;
                 }
-                assert!(
-                    id_keys.contains(lit) || allowed_arg_names.contains(lit),
-                    "Hardcoded UI literal '{lit}' at {}:{}",
-                    path.display(),
-                    line_idx + 1
-                );
+                let mut rest = trimmed;
+                while let Some(q1) = rest.find('"') {
+                    let after = &rest[q1 + 1..];
+                    let Some(q2) = after.find('"') else { break };
+                    let lit = &after[..q2];
+                    rest = &after[q2 + 1..];
+                    if lit.is_empty() {
+                        continue;
+                    }
+                    assert!(
+                        id_keys.contains(lit)
+                            || allowed_arg_names.contains(lit)
+                            || (dir_name == "src/cockpit" && allowed_cockpit_tech.contains(lit)),
+                        "Hardcoded UI literal '{lit}' at {}:{}",
+                        path.display(),
+                        line_idx + 1
+                    );
+                }
             }
         }
     }
-    println!("i18n_parity: scanned {scanned} UI source files -> 0 hardcoded literals");
+    println!("i18n_parity: scanned {scanned} UI/cockpit source files -> 0 hardcoded literals");
 }

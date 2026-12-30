@@ -1,0 +1,426 @@
+{
+  "schema_version": 1,
+  "points_table": [
+    25,
+    18,
+    15,
+    12,
+    10,
+    8,
+    6,
+    4,
+    2,
+    1
+  ],
+  "fastest_lap_bonus": 1,
+  "rounds": [
+    {
+      "round": 1,
+      "slug": "melbourne",
+      "gp_name_key": "calendar.gp_melbourne",
+      "country_code": "AUS",
+      "track_file": "tracks/melbourne.json",
+      "glb_file": "models/3d/track_melbourne.glb",
+      "biome_id": "european_parkland",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 58
+      }
+    },
+    {
+      "round": 2,
+      "slug": "shanghai",
+      "gp_name_key": "calendar.gp_shanghai",
+      "country_code": "CHN",
+      "track_file": "tracks/shanghai.json",
+      "glb_file": "models/3d/track_shanghai.glb",
+      "biome_id": "modern_stadium",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 56
+      }
+    },
+    {
+      "round": 3,
+      "slug": "suzuka",
+      "gp_name_key": "calendar.gp_suzuka",
+      "country_code": "JPN",
+      "track_file": "tracks/suzuka.json",
+      "glb_file": "models/3d/track_suzuka.glb",
+      "biome_id": "alpine_elevation",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 53
+      }
+    },
+    {
+      "round": 4,
+      "slug": "sakhir",
+      "gp_name_key": "calendar.gp_sakhir",
+      "country_code": "BRN",
+      "track_file": "tracks/sakhir.json",
+      "glb_file": "models/3d/track_sakhir.glb",
+      "biome_id": "desert_night",
+      "lighting_profile": "twilight_to_night",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 57
+      }
+    },
+    {
+      "round": 5,
+      "slug": "jeddah",
+      "gp_name_key": "calendar.gp_jeddah",
+      "country_code": "KSA",
+      "track_file": "tracks/jeddah.json",
+      "glb_file": "models/3d/track_jeddah.glb",
+      "biome_id": "desert_night",
+      "lighting_profile": "night",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 50
+      }
+    },
+    {
+      "round": 6,
+      "slug": "miami",
+      "gp_name_key": "calendar.gp_miami",
+      "country_code": "USA",
+      "track_file": "tracks/miami.json",
+      "glb_file": "models/3d/track_miami.glb",
+      "biome_id": "modern_stadium",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 57
+      }
+    },
+    {
+      "round": 7,
+      "slug": "imola",
+      "gp_name_key": "calendar.gp_imola",
+      "country_code": "ITA",
+      "track_file": "tracks/imola.json",
+      "glb_file": "models/3d/track_imola.glb",
+      "biome_id": "european_parkland",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 63
+      }
+    },
+    {
+      "round": 8,
+      "slug": "monaco",
+      "gp_name_key": "calendar.gp_monaco",
+      "country_code": "MON",
+      "track_file": "tracks/monaco.json",
+      "glb_file": "models/3d/track_monaco.glb",
+      "biome_id": "urban_street",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 78
+      }
+    },
+    {
+      "round": 9,
+      "slug": "barcelona",
+      "gp_name_key": "calendar.gp_barcelona",
+      "country_code": "ESP",
+      "track_file": "tracks/barcelona.json",
+      "glb_file": "models/3d/track_barcelona.glb",
+      "biome_id": "modern_stadium",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 66
+      }
+    },
+    {
+      "round": 10,
+      "slug": "montreal",
+      "gp_name_key": "calendar.gp_montreal",
+      "country_code": "CAN",
+      "track_file": "tracks/montreal.json",
+      "glb_file": "models/3d/track_montreal.glb",
+      "biome_id": "european_parkland",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 70
+      }
+    },
+    {
+      "round": 11,
+      "slug": "spielberg",
+      "gp_name_key": "calendar.gp_spielberg",
+      "country_code": "AUT",
+      "track_file": "tracks/spielberg.json",
+      "glb_file": "models/3d/track_spielberg.glb",
+      "biome_id": "alpine_elevation",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 71
+      }
+    },
+    {
+      "round": 12,
+      "slug": "silverstone",
+      "gp_name_key": "calendar.gp_silverstone",
+      "country_code": "GBR",
+      "track_file": "tracks/silverstone.json",
+      "glb_file": "models/3d/track_silverstone.glb",
+      "biome_id": "european_parkland",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 52
+      }
+    },
+    {
+      "round": 13,
+      "slug": "spa",
+      "gp_name_key": "calendar.gp_spa",
+      "country_code": "BEL",
+      "track_file": "tracks/spa.json",
+      "glb_file": "models/3d/track_spa.glb",
+      "biome_id": "alpine_elevation",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 44
+      }
+    },
+    {
+      "round": 14,
+      "slug": "hungaroring",
+      "gp_name_key": "calendar.gp_hungaroring",
+      "country_code": "HUN",
+      "track_file": "tracks/hungaroring.json",
+      "glb_file": "models/3d/track_hungaroring.glb",
+      "biome_id": "european_parkland",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 70
+      }
+    },
+    {
+      "round": 15,
+      "slug": "zandvoort",
+      "gp_name_key": "calendar.gp_zandvoort",
+      "country_code": "NED",
+      "track_file": "tracks/zandvoort.json",
+      "glb_file": "models/3d/track_zandvoort.glb",
+      "biome_id": "european_parkland",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 72
+      }
+    },
+    {
+      "round": 16,
+      "slug": "monza",
+      "gp_name_key": "calendar.gp_monza",
+      "country_code": "ITA",
+      "track_file": "tracks/monza.json",
+      "glb_file": "models/3d/track_monza.glb",
+      "biome_id": "european_parkland",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 53
+      }
+    },
+    {
+      "round": 17,
+      "slug": "baku",
+      "gp_name_key": "calendar.gp_baku",
+      "country_code": "AZE",
+      "track_file": "tracks/baku.json",
+      "glb_file": "models/3d/track_baku.glb",
+      "biome_id": "urban_street",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 51
+      }
+    },
+    {
+      "round": 18,
+      "slug": "singapore",
+      "gp_name_key": "calendar.gp_singapore",
+      "country_code": "SGP",
+      "track_file": "tracks/singapore.json",
+      "glb_file": "models/3d/track_singapore.glb",
+      "biome_id": "tropical_night",
+      "lighting_profile": "night",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 62
+      }
+    },
+    {
+      "round": 19,
+      "slug": "cota",
+      "gp_name_key": "calendar.gp_cota",
+      "country_code": "USA",
+      "track_file": "tracks/cota.json",
+      "glb_file": "models/3d/track_cota.glb",
+      "biome_id": "modern_stadium",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 56
+      }
+    },
+    {
+      "round": 20,
+      "slug": "mexico",
+      "gp_name_key": "calendar.gp_mexico",
+      "country_code": "MEX",
+      "track_file": "tracks/mexico.json",
+      "glb_file": "models/3d/track_mexico.glb",
+      "biome_id": "modern_stadium",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 71
+      }
+    },
+    {
+      "round": 21,
+      "slug": "interlagos",
+      "gp_name_key": "calendar.gp_interlagos",
+      "country_code": "BRA",
+      "track_file": "tracks/interlagos.json",
+      "glb_file": "models/3d/track_interlagos.glb",
+      "biome_id": "alpine_elevation",
+      "lighting_profile": "afternoon",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 71
+      }
+    },
+    {
+      "round": 22,
+      "slug": "las_vegas",
+      "gp_name_key": "calendar.gp_las_vegas",
+      "country_code": "USA",
+      "track_file": "tracks/las_vegas.json",
+      "glb_file": "models/3d/track_las_vegas.glb",
+      "biome_id": "urban_street",
+      "lighting_profile": "night",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 50
+      }
+    },
+    {
+      "round": 23,
+      "slug": "lusail",
+      "gp_name_key": "calendar.gp_lusail",
+      "country_code": "QAT",
+      "track_file": "tracks/lusail.json",
+      "glb_file": "models/3d/track_lusail.glb",
+      "biome_id": "desert_night",
+      "lighting_profile": "night",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 57
+      }
+    },
+    {
+      "round": 24,
+      "slug": "yas_marina",
+      "gp_name_key": "calendar.gp_yas_marina",
+      "country_code": "UAE",
+      "track_file": "tracks/yas_marina.json",
+      "glb_file": "models/3d/track_yas_marina.glb",
+      "biome_id": "desert_night",
+      "lighting_profile": "twilight_to_night",
+      "lap_presets": {
+        "laps5": 5,
+        "laps7": 7,
+        "laps10": 10,
+        "laps15": 15,
+        "full": 58
+      }
+    }
+  ]
+}

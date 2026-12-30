@@ -1,4 +1,5 @@
 pub mod crash;
+pub mod radio;
 
 use serde::{Deserialize, Serialize};
 
@@ -7,6 +8,10 @@ pub use crash::{
     MarshalAction, MarshalState, MarshalTask, ModularPartSlot, PartRepairEvent, TrackHazard,
     MAX_ACTIVE_MARSHALS, MAX_CARS, MAX_DAMAGE_EVENTS_PER_TICK, MAX_REPAIR_EVENTS_PER_TICK,
     MAX_TRACK_HAZARDS, NO_CAR, NO_HAZARD, NO_MARSHAL, NO_SLOT,
+};
+pub use radio::{
+    RadioSpeakerHint, RadioTriggerBuffer, RadioTriggerKind, RadioUrgency, TeamRadioTrigger,
+    MAX_RADIO_TRIGGERS_PER_TICK,
 };
 
 use crate::strategy::{Difficulty, TacticalDirective};
@@ -168,6 +173,8 @@ pub struct TelemetryFrame {
     pub cars: [CarTelemetry; NUM_CARS],
     pub pit_boxes: [PitBox; NUM_TEAMS],
     pub crash: CrashTelemetrySnapshot,
+    #[serde(default)]
+    pub radio_triggers: RadioTriggerBuffer,
 }
 
 impl TelemetryFrame {

@@ -297,8 +297,8 @@ pub fn evaluate_camera_rig(
     };
     let dt = time.delta_secs().clamp(0.0001, 0.05);
 
-    // Home / Career preview uses a cinematic live orbit around Monza grid.
-    if matches!(app_state.get(), AppState::Home | AppState::CareerStub) {
+    // Home / menu preview uses a cinematic live orbit around active track grid.
+    if !matches!(app_state.get(), AppState::Racing | AppState::Paused) {
         let p0 = bridge.interpolated[0].position;
         let ang = time.elapsed_secs() * 0.14;
         let offset = Vec3::new(

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::physics::aero::{compute_aero, DAMAGE_SUSPENSION};
+use crate::physics::aero::{compute_aero_full, DAMAGE_SUSPENSION};
 use crate::track::SurfaceZone;
 use crate::tyres::{TyreCompound, TyreState};
 
@@ -84,6 +84,37 @@ impl CarAction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SubstepEnvModifiers {
+    pub air_density_rel: f32,
+    pub cooling_density_factor: f32,
+    pub k_df_front: f32,
+    pub k_df_rear: f32,
+    pub extra_drag_cd: f32,
+    pub engine_power_mul: f32,
+    pub steering_pull_rad: f32,
+    pub tyre_wear_mul: f32,
+    pub puncture_grip_mul: f32,
+    pub track_grip_mul: f32,
+}
+
+impl Default for SubstepEnvModifiers {
+    fn default() -> Self {
+        Self {
+            air_density_rel: 1.0,
+            cooling_density_factor: 1.0,
+            k_df_front: 1.0,
+            k_df_rear: 1.0,
+            extra_drag_cd: 0.0,
+            engine_power_mul: 1.0,
+            steering_pull_rad: 0.0,
+            tyre_wear_mul: 1.0,
+            puncture_grip_mul: 1.0,
+            track_grip_mul: 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SubstepMetrics {
     pub distance_m: f32,
     pub lockup_intensity: f32,
@@ -102,6 +133,7 @@ pub struct VehicleState {
     pub rpm: f32,
     pub fuel_kg: f32,
     pub tyres: TyreState,
+    pub brake_temp_c: f32,
     pub drs_available: bool,
     pub drs_active: bool,
     pub damage_flags: u16,
@@ -123,6 +155,7 @@ impl VehicleState {
             rpm: IDLE_RPM,
             fuel_kg: fuel_kg.clamp(0.0, MAX_FUEL_KG),
             tyres: TyreState::new(compound, initial_temp),
+            brake_temp_c: 300.0,
             drs_available: false,
             drs_active: false,
             damage_flags: 0,
@@ -172,6 +205,30 @@ impl VehicleState {
         ambient_temp_c: f32,
         track_temp_c: f32,
     ) -> SubstepMetrics {
+        self.step_substep_with_env(
+            raw_action,
+            dt,
+            surface,
+            track_wetness,
+            drying_line_dryness,
+            ambient_temp_c,
+            track_temp_c,
+            SubstepEnvModifiers::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_substep_with_env(
+        &mut self,
+        raw_action: CarAction,
+        dt: f32,
+        surface: SurfaceZone,
+        track_wetness: f32,
+        drying_line_dryness: f32,
+        ambient_temp_c: f32,
+        track_temp_c: f32,
+        env: SubstepEnvModifiers,
+    ) -> SubstepMetrics {
         if !dt.is_finite() || dt <= 0.0 {
             return SubstepMetrics {
                 distance_m: 0.0,
@@ -214,8 +271,19 @@ impl VehicleState {
             self.drs_available && action.drs_request && action.brake < 0.05 && vx > 15.0;
 
         let mass = self.mass_kg();
-        let aero = compute_aero(speed, self.drs_active, self.damage_flags);
-        let eff_grip = self.effective_grip(surface, track_wetness, drying_line_dryness);
+        let aero = compute_aero_full(
+            speed,
+            self.drs_active,
+            self.damage_flags,
+            env.air_density_rel,
+            env.k_df_front,
+            env.k_df_rear,
+            env.extra_drag_cd,
+        );
+        let eff_grip = (self.effective_grip(surface, track_wetness, drying_line_dryness)
+            * env.puncture_grip_mul.clamp(0.25, 1.0)
+            * env.track_grip_mul.clamp(0.70, 1.25))
+        .clamp(0.06, 1.25);
         let mu = BASE_TYRE_MU * eff_grip;
 
         let static_front = mass * GRAVITY_MPS2 * (REAR_AXLE_DIST_M / WHEELBASE_M);
@@ -229,7 +297,7 @@ impl VehicleState {
 
         let speed_ratio = ((speed / 75.0).clamp(0.0, 1.0)).powi(2);
         let max_steer = MAX_STEER_ANGLE_RAD * (1.0 - 0.62 * speed_ratio);
-        let delta = action.steer * max_steer;
+        let delta = action.steer * max_steer + env.steering_pull_rad.clamp(-0.18, 0.18);
 
         // Automatic 8-speed gearbox & RPM curve.
         self.update_gearbox(vx.max(0.0), action.throttle);
@@ -240,7 +308,9 @@ impl VehicleState {
             let torque_curve =
                 (0.72 + 0.28 * (1.0 - (rpm_norm - 0.62).powi(2) * 2.2)).clamp(0.60, 1.0);
             let wheel_speed = vx.abs().max(11.0);
-            let power_limited = (MAX_ENGINE_POWER_W * torque_curve) / wheel_speed;
+            let power_limited =
+                (MAX_ENGINE_POWER_W * env.engine_power_mul.clamp(0.50, 1.0) * torque_curve)
+                    / wheel_speed;
             let gear_idx = (self.gear.saturating_sub(1) as usize).min(7);
             let peak_gear_force =
                 5_800.0 * GEAR_RATIOS[gear_idx] * FINAL_DRIVE_RATIO / (WHEEL_RADIUS_M * 3.1);
@@ -415,6 +485,7 @@ impl VehicleState {
         }
 
         let total_slip = drive_slip_ratio + lat_slip_mag * 2.2;
+        let wear_before = self.tyres.wear;
         self.tyres.update(
             dt,
             distance_m,
@@ -426,6 +497,23 @@ impl VehicleState {
             track_temp_c,
             track_wetness,
         );
+        if env.tyre_wear_mul > 1.0 {
+            let dw = (self.tyres.wear - wear_before).max(0.0);
+            self.tyres.wear =
+                (wear_before + dw * env.tyre_wear_mul.clamp(1.0, 3.0)).clamp(0.0, 1.0);
+        }
+
+        // Brake thermal model: braking heat input minus altitude-scaled convective cooling.
+        let cool_fac = if env.cooling_density_factor.is_finite() {
+            env.cooling_density_factor.clamp(0.65, 1.05)
+        } else {
+            1.0
+        };
+        let brake_heat = action.brake * speed_after * 1.45;
+        let brake_cool =
+            cool_fac * (0.045 + 0.0022 * speed_after) * (self.brake_temp_c - ambient_temp_c);
+        self.brake_temp_c =
+            (self.brake_temp_c + (brake_heat - brake_cool) * dt).clamp(ambient_temp_c, 1150.0);
 
         SubstepMetrics {
             distance_m,

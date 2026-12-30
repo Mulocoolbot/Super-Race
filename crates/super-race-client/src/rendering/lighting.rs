@@ -1,6 +1,6 @@
 use bevy::pbr::{CascadeShadowConfigBuilder, DirectionalLightShadowMap};
 use bevy::prelude::*;
-use sim_core::WeatherCondition;
+use sim_core::{LightingProfile, WeatherCondition};
 
 use crate::settings::MainRaceCamera;
 use crate::sim_bridge::SimFrameBridge;
@@ -28,7 +28,6 @@ impl LightingPreset {
     }
 
     pub fn parameters(self) -> (Color, Color, f32, Color, f32, Vec3) {
-        // (sky_clear, sun_color, sun_lux, ambient_color, ambient_brightness, sun_dir)
         match self {
             Self::AfternoonClear => (
                 Color::srgb(0.46, 0.64, 0.86),
@@ -80,6 +79,30 @@ impl LightingPreset {
             ),
         }
     }
+}
+
+/// Linearly interpolates `(sky, sun_color, sun_lux, ambient_color, ambient_brightness)` from Twilight to Night.
+pub fn interpolate_twilight_to_night(progress: f32) -> (Color, Color, f32, Color, f32) {
+    let t = progress.clamp(0.0, 1.0);
+    let (sky_a, sun_a, lux_a, amb_a, ab_a, _) = LightingPreset::Twilight.parameters();
+    let (sky_b, sun_b, lux_b, amb_b, ab_b, _) = LightingPreset::Night.parameters();
+    let mix_c = |a: Color, b: Color| -> Color {
+        let la = a.to_linear();
+        let lb = b.to_linear();
+        Color::LinearRgba(LinearRgba::new(
+            la.red + (lb.red - la.red) * t,
+            la.green + (lb.green - la.green) * t,
+            la.blue + (lb.blue - la.blue) * t,
+            1.0,
+        ))
+    };
+    (
+        mix_c(sky_a, sky_b),
+        mix_c(sun_a, sun_b),
+        lux_a + (lux_b - lux_a) * t,
+        mix_c(amb_a, amb_b),
+        ab_a + (ab_b - ab_a) * t,
+    )
 }
 
 #[derive(Component)]
@@ -135,7 +158,6 @@ pub fn setup_trackmania_lighting(mut commands: Commands) {
         SunDirectionalLight,
     ));
 
-    // Pre-allocate at most 6 dynamic rear rain-light glow point lights for wet asphalt reflections.
     for slot_index in 0..MAX_WET_RAIN_LIGHTS {
         commands.spawn((
             PointLight {
@@ -163,11 +185,58 @@ pub fn sync_weather_lighting_and_rain_lights(
         Without<SunDirectionalLight>,
     >,
 ) {
-    let desired = LightingPreset::from_weather(bridge.curr_frame.weather_state);
-    if lighting_state.preset != desired {
-        lighting_state.preset = desired;
-    }
-    let (sky, sun_col, sun_lux, amb_col, amb_bright, sun_dir) = lighting_state.preset.parameters();
+    let profile = bridge.track.environment.lighting_profile;
+    let leader_lap = bridge
+        .curr_frame
+        .cars
+        .iter()
+        .find(|c| c.position == 1)
+        .map(|c| c.lap)
+        .unwrap_or(1);
+    let progress = ((leader_lap.saturating_sub(1) as f32)
+        / bridge.curr_frame.total_laps.max(1) as f32)
+        .clamp(0.0, 1.0);
+
+    let (sky, sun_col, sun_lux, amb_col, amb_bright, sun_dir) = match profile {
+        LightingProfile::Night => {
+            lighting_state.preset = LightingPreset::Night;
+            LightingPreset::Night.parameters()
+        }
+        LightingProfile::TwilightToNight => {
+            lighting_state.preset = if progress > 0.55 {
+                LightingPreset::Night
+            } else {
+                LightingPreset::Twilight
+            };
+            let (s, sc, sl, ac, ab) = interpolate_twilight_to_night(progress);
+            let elev_deg = bridge.track.environment.sun_elevation_start_deg
+                + (bridge.track.environment.sun_elevation_end_deg
+                    - bridge.track.environment.sun_elevation_start_deg)
+                    * progress;
+            let elev = elev_deg.to_radians();
+            let az = bridge.track.environment.sun_azimuth_deg.to_radians();
+            let dir = Vec3::new(-az.cos() * elev.cos(), -elev.sin(), -az.sin() * elev.cos())
+                .normalize_or_zero();
+            (
+                s,
+                sc,
+                sl,
+                ac,
+                ab,
+                if dir.length_squared() > 0.01 {
+                    dir
+                } else {
+                    Vec3::NEG_Y
+                },
+            )
+        }
+        LightingProfile::Afternoon => {
+            let desired = LightingPreset::from_weather(bridge.curr_frame.weather_state);
+            lighting_state.preset = desired;
+            desired.parameters()
+        }
+    };
+
     clear_color.0 = sky;
     ambient.color = amb_col;
     ambient.brightness = amb_bright;

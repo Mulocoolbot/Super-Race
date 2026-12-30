@@ -29,6 +29,218 @@ fn default_overtaking_difficulty() -> f32 {
     0.50
 }
 
+fn default_schema_version() -> u32 {
+    1
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+
+fn default_chunk_len() -> f32 {
+    200.0
+}
+
+fn default_barrier_str() -> String {
+    "Armco".to_string()
+}
+
+pub fn compute_air_density_rel(altitude_m: f32) -> f32 {
+    let h = altitude_m.clamp(0.0, 3500.0);
+    (1.0 - 2.25577e-5 * h).powf(4.25588)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BiomeId {
+    #[default]
+    EuropeanParkland,
+    AlpineElevation,
+    UrbanStreet,
+    DesertNight,
+    TropicalNight,
+    ModernStadium,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LightingProfile {
+    #[default]
+    Afternoon,
+    TwilightToNight,
+    Night,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum BarrierKind {
+    #[default]
+    Armco,
+    Tecpro,
+    Concrete,
+}
+
+impl BarrierKind {
+    pub fn from_str_lossy(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "tecpro" => Self::Tecpro,
+            "concrete" => Self::Concrete,
+            _ => Self::Armco,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrackMeta {
+    pub slug: String,
+    pub official_name: String,
+    pub name_key: String,
+    pub country_code: String,
+    pub direction: String,
+    pub lap_length_m: f32,
+    pub full_race_laps: u16,
+    #[serde(default)]
+    pub altitude_m: f32,
+    #[serde(default)]
+    pub is_street_circuit: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrackEnvironment {
+    pub biome_id: BiomeId,
+    pub lighting_profile: LightingProfile,
+    pub sun_azimuth_deg: f32,
+    pub sun_elevation_start_deg: f32,
+    pub sun_elevation_end_deg: f32,
+    pub floodlights_enabled: bool,
+    pub ambient_sky_tint_hex: String,
+    pub prop_density: f32,
+    pub sector_chunk_length_m: f32,
+}
+
+impl Default for TrackEnvironment {
+    fn default() -> Self {
+        Self {
+            biome_id: BiomeId::EuropeanParkland,
+            lighting_profile: LightingProfile::Afternoon,
+            sun_azimuth_deg: 145.0,
+            sun_elevation_start_deg: 48.0,
+            sun_elevation_end_deg: 38.0,
+            floodlights_enabled: false,
+            ambient_sky_tint_hex: "#8EB4DE".to_string(),
+            prop_density: 0.75,
+            sector_chunk_length_m: default_chunk_len(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RaceParameters {
+    pub pit_loss_sec: f32,
+    pub pit_speed_limit_kph: f32,
+    pub wear_severity: f32,
+    pub abrasion_level: f32,
+    pub brake_severity: f32,
+    pub overtaking_difficulty: f32,
+    pub safety_car_prob: f32,
+    pub tyre_stress_mul: f32,
+}
+
+impl Default for RaceParameters {
+    fn default() -> Self {
+        Self {
+            pit_loss_sec: default_pit_loss_sec(),
+            pit_speed_limit_kph: 80.0,
+            wear_severity: default_wear_severity(),
+            abrasion_level: 0.50,
+            brake_severity: 0.50,
+            overtaking_difficulty: default_overtaking_difficulty(),
+            safety_car_prob: 0.40,
+            tyre_stress_mul: 0.55,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ControlNodeV2 {
+    pub s: f32,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub width_l: f32,
+    pub width_r: f32,
+    #[serde(default)]
+    pub banking_rad: f32,
+    #[serde(default = "default_one")]
+    pub grip_mul: f32,
+    #[serde(default)]
+    pub kerb_l: bool,
+    #[serde(default)]
+    pub kerb_r: bool,
+    #[serde(default = "default_barrier_str")]
+    pub barrier_l: String,
+    #[serde(default = "default_barrier_str")]
+    pub barrier_r: String,
+    #[serde(default)]
+    pub runoff_l_m: f32,
+    #[serde(default)]
+    pub runoff_r_m: f32,
+    #[serde(default)]
+    pub puddle_bias: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SplineV2 {
+    #[serde(default = "default_one")]
+    pub resample_spacing_m: f32,
+    #[serde(default = "default_true")]
+    pub closed: bool,
+    pub control_nodes: Vec<ControlNodeV2>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StartingGridV2 {
+    pub slot_count: usize,
+    pub slots: Vec<GridSlot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarshalPost {
+    pub post_id: u8,
+    pub s_m: f32,
+    pub side: TrackSide,
+    pub offset_m: f32,
+    pub sector: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BroadcastSector {
+    pub sector: u8,
+    pub start_s: f32,
+    pub end_s: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BroadcastCorner {
+    pub name: String,
+    pub s_apex: f32,
+    pub kind: String,
+    pub camera_fov_hint: f32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BroadcastMetadata {
+    pub speed_trap_s: f32,
+    pub sectors: Vec<BroadcastSector>,
+    #[serde(default)]
+    pub corners: Vec<BroadcastCorner>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ControlPoint {
     pub x: f32,
@@ -51,6 +263,9 @@ pub struct DrsZone {
 pub struct PitPoint {
     pub x: f32,
     pub y: f32,
+    #[serde(default)]
+    pub z: Option<f32>,
+    #[serde(default)]
     pub elevation: f32,
 }
 
@@ -63,10 +278,14 @@ pub struct GridSlot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PitBoxSpec {
+    #[serde(alias = "team_index")]
     pub team_id: usize,
     pub s_m: f32,
     pub x: f32,
     pub y: f32,
+    #[serde(default)]
+    pub z: Option<f32>,
+    #[serde(default)]
     pub elevation: f32,
 }
 
@@ -98,6 +317,9 @@ pub struct GravelTrapSegment {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackData {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    #[serde(default)]
     pub name: String,
     #[serde(default = "default_pit_loss_sec")]
     pub pit_loss_sec: f32,
@@ -106,12 +328,28 @@ pub struct TrackData {
     #[serde(default = "default_overtaking_difficulty")]
     pub overtaking_difficulty: f32,
     #[serde(default)]
+    pub meta: Option<TrackMeta>,
+    #[serde(default)]
+    pub environment: Option<TrackEnvironment>,
+    #[serde(default)]
     pub climate_profile: ClimateProfile,
+    #[serde(default)]
+    pub race_parameters: Option<RaceParameters>,
+    #[serde(default)]
+    pub spline: Option<SplineV2>,
+    #[serde(default)]
     pub control_points: Vec<ControlPoint>,
     pub sector_splits_m: [f32; 2],
     pub drs_zones: Vec<DrsZone>,
     pub pit_lane: PitLaneData,
+    #[serde(default)]
+    pub starting_grid: Option<StartingGridV2>,
+    #[serde(default)]
     pub grid_slots: Vec<GridSlot>,
+    #[serde(default)]
+    pub marshal_posts: Vec<MarshalPost>,
+    #[serde(default)]
+    pub broadcast_metadata: Option<BroadcastMetadata>,
     #[serde(default)]
     pub kerbs: Vec<KerbSegment>,
     #[serde(default)]
@@ -146,6 +384,14 @@ pub struct TrackProjection {
 #[derive(Debug, Clone)]
 pub struct Track {
     pub name: String,
+    pub slug: String,
+    pub altitude_m: f32,
+    pub air_density_rel: f32,
+    pub cooling_density_factor: f32,
+    pub environment: TrackEnvironment,
+    pub race_parameters: RaceParameters,
+    pub marshal_posts: Vec<MarshalPost>,
+    pub broadcast_metadata: Option<BroadcastMetadata>,
     pub pit_loss_sec: f32,
     pub wear_severity: f32,
     pub overtaking_difficulty: f32,
@@ -158,12 +404,93 @@ pub struct Track {
     pub kerbs: Vec<KerbSegment>,
     pub gravel_traps: Vec<GravelTrapSegment>,
     control_points: Vec<ControlPoint>,
+    node_barriers: Vec<(BarrierKind, BarrierKind)>,
+    node_grips: Vec<f32>,
     lut: Vec<TrackSample>,
     lut_step_m: f32,
 }
 
 impl Track {
     pub fn from_data(mut data: TrackData) -> SimResult<Self> {
+        let is_v2 = data.schema_version >= 2
+            && data
+                .spline
+                .as_ref()
+                .map(|s| !s.control_nodes.is_empty())
+                .unwrap_or(false);
+
+        if data.name.trim().is_empty() {
+            if let Some(meta) = &data.meta {
+                data.name = meta.official_name.clone();
+            }
+        }
+        let slug = data
+            .meta
+            .as_ref()
+            .map(|m| m.slug.clone())
+            .unwrap_or_else(|| "custom".to_string());
+        let altitude_m = data.meta.as_ref().map(|m| m.altitude_m).unwrap_or(0.0);
+        if !altitude_m.is_finite() || !(0.0..=3500.0).contains(&altitude_m) {
+            return Err(SimError::InvalidTrack(format!(
+                "altitude_m {altitude_m} must be finite in 0.0..=3500.0"
+            )));
+        }
+        let air_density_rel = compute_air_density_rel(altitude_m);
+        let cooling_density_factor = air_density_rel.powf(0.75);
+        let environment = data.environment.clone().unwrap_or_default();
+        let race_parameters = data.race_parameters.unwrap_or_default();
+
+        // Map v2 Bevy Y-Up (x, y, z) -> sim 2D (x, -z) with elevation = y.
+        let mut node_barriers: Vec<(BarrierKind, BarrierKind)> = Vec::new();
+        let mut node_grips: Vec<f32> = Vec::new();
+        if is_v2 {
+            let spline = data.spline.as_ref().expect("v2 spline");
+            data.control_points = spline
+                .control_nodes
+                .iter()
+                .map(|nd| {
+                    node_barriers.push((
+                        BarrierKind::from_str_lossy(&nd.barrier_l),
+                        BarrierKind::from_str_lossy(&nd.barrier_r),
+                    ));
+                    node_grips.push(if nd.grip_mul.is_finite() {
+                        nd.grip_mul.clamp(0.70, 1.25)
+                    } else {
+                        1.0
+                    });
+                    ControlPoint {
+                        x: nd.x,
+                        y: -nd.z,
+                        elevation: nd.y,
+                        width_left: nd.width_l,
+                        width_right: nd.width_r,
+                        barrier_offset_left: nd.width_l + nd.runoff_l_m.max(1.5),
+                        barrier_offset_right: nd.width_r + nd.runoff_r_m.max(1.5),
+                    }
+                })
+                .collect();
+
+            for pp in &mut data.pit_lane.pit_lane_points {
+                if let Some(z) = pp.z {
+                    pp.elevation = pp.y;
+                    pp.y = -z;
+                    pp.z = None;
+                }
+            }
+            for pb in &mut data.pit_lane.pit_boxes {
+                if let Some(z) = pb.z {
+                    pb.elevation = pb.y;
+                    pb.y = -z;
+                    pb.z = None;
+                }
+            }
+            if data.grid_slots.is_empty() {
+                if let Some(sg) = &data.starting_grid {
+                    data.grid_slots = sg.slots.clone();
+                }
+            }
+        }
+
         if data.name.trim().is_empty() {
             return Err(SimError::InvalidTrack(
                 "track name must not be empty".into(),
@@ -246,11 +573,16 @@ impl Track {
                     "non-finite value in DRS zone {i}"
                 )));
             }
+            let same_pos = (drs.activation_start_s_m - drs.activation_end_s_m).abs() < 1e-3;
+            let wrap_allowed = is_v2;
             if drs.detection_s_m < 0.0
-                || drs.detection_s_m >= total_length
+                || drs.detection_s_m >= total_length + 1.0
                 || drs.activation_start_s_m < 0.0
-                || drs.activation_end_s_m > total_length
-                || drs.activation_start_s_m >= drs.activation_end_s_m
+                || drs.activation_start_s_m > total_length + 1.0
+                || drs.activation_end_s_m < 0.0
+                || drs.activation_end_s_m > total_length + 1.0
+                || same_pos
+                || (!wrap_allowed && drs.activation_start_s_m >= drs.activation_end_s_m)
             {
                 return Err(SimError::InvalidTrack(format!(
                     "DRS zone {i} out of bounds for track length {total_length}"
@@ -322,6 +654,14 @@ impl Track {
 
         Ok(Self {
             name: data.name,
+            slug,
+            altitude_m,
+            air_density_rel,
+            cooling_density_factor,
+            environment,
+            race_parameters,
+            marshal_posts: data.marshal_posts,
+            broadcast_metadata: data.broadcast_metadata,
             pit_loss_sec: data.pit_loss_sec,
             wear_severity: data.wear_severity,
             overtaking_difficulty: data.overtaking_difficulty,
@@ -334,9 +674,36 @@ impl Track {
             kerbs: data.kerbs,
             gravel_traps: data.gravel_traps,
             control_points: data.control_points,
+            node_barriers,
+            node_grips,
             lut,
             lut_step_m,
         })
+    }
+
+    pub fn barrier_kind_at(&self, s: f32, right_side: bool) -> BarrierKind {
+        if self.node_barriers.is_empty() || self.total_length <= 0.0 {
+            return BarrierKind::Armco;
+        }
+        let n = self.node_barriers.len();
+        let ws = self.wrap_s(s);
+        let idx = ((ws / self.total_length) * n as f32).floor() as usize % n;
+        let (bl, br) = self.node_barriers[idx];
+        if right_side {
+            br
+        } else {
+            bl
+        }
+    }
+
+    pub fn grip_mul_at(&self, s: f32) -> f32 {
+        if self.node_grips.is_empty() || self.total_length <= 0.0 {
+            return 1.0;
+        }
+        let n = self.node_grips.len();
+        let ws = self.wrap_s(s);
+        let idx = ((ws / self.total_length) * n as f32).floor() as usize % n;
+        self.node_grips[idx]
     }
 
     pub fn lut_step_m(&self) -> f32 {
@@ -496,9 +863,14 @@ impl Track {
 
     pub fn active_drs_zone(&self, s: f32) -> Option<usize> {
         let ws = self.wrap_s(s);
-        self.drs_zones
-            .iter()
-            .position(|z| ws >= z.activation_start_s_m && ws <= z.activation_end_s_m)
+        self.drs_zones.iter().position(|z| {
+            if z.activation_start_s_m <= z.activation_end_s_m {
+                ws >= z.activation_start_s_m && ws <= z.activation_end_s_m
+            } else {
+                // Wrap-around DRS zone across start/finish line.
+                ws >= z.activation_start_s_m || ws <= z.activation_end_s_m
+            }
+        })
     }
 
     /// Returns a rigidly transformed copy of this track for coordinate-invariance testing.
@@ -537,6 +909,7 @@ impl Track {
                 PitPoint {
                     x,
                     y,
+                    z: None,
                     elevation: pp.elevation,
                 }
             })
@@ -553,17 +926,33 @@ impl Track {
                     s_m: pb.s_m,
                     x,
                     y,
+                    z: None,
                     elevation: pb.elevation,
                 }
             })
             .collect();
 
         let data = TrackData {
+            schema_version: 1,
             name: self.name.clone(),
             pit_loss_sec: self.pit_loss_sec,
             wear_severity: self.wear_severity,
             overtaking_difficulty: self.overtaking_difficulty,
+            meta: Some(TrackMeta {
+                slug: self.slug.clone(),
+                official_name: self.name.clone(),
+                name_key: format!("track.name_{}", self.slug),
+                country_code: "FIA".to_string(),
+                direction: "clockwise".to_string(),
+                lap_length_m: self.total_length,
+                full_race_laps: self.climate_profile.full_race_laps,
+                altitude_m: self.altitude_m,
+                is_street_circuit: false,
+            }),
+            environment: Some(self.environment.clone()),
             climate_profile: self.climate_profile,
+            race_parameters: Some(self.race_parameters),
+            spline: None,
             control_points,
             sector_splits_m: self.sector_splits_m,
             drs_zones: self.drs_zones.clone(),
@@ -574,7 +963,10 @@ impl Track {
                 pit_lane_points,
                 pit_boxes,
             },
+            starting_grid: None,
             grid_slots: self.grid_slots.clone(),
+            marshal_posts: self.marshal_posts.clone(),
+            broadcast_metadata: self.broadcast_metadata.clone(),
             kerbs: self.kerbs.clone(),
             gravel_traps: self.gravel_traps.clone(),
         };

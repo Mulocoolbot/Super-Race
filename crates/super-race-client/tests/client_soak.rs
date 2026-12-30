@@ -136,6 +136,7 @@ fn build_headless_soak_app(settings_path: std::path::PathBuf) -> App {
     .add_plugins((
         SettingsPlugin,
         I18nPlugin,
+        super_race_client::session::SessionPlugin,
         SimBridgePlugin,
         CullingPlugin,
         CameraRigPlugin,

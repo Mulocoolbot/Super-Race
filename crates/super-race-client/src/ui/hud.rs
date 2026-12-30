@@ -108,33 +108,45 @@ pub fn spawn_hud(mut commands: Commands) {
                         LocalizedText::new("hud.track_temp_c"),
                         HudTempText,
                     ));
+                    localized_label(box_l, "director.timing_title", 11.0, COLOR_TEXT_MUTED);
+                    localized_label(box_l, "director.radar_compact", 11.0, COLOR_TEXT_MUTED);
                 });
 
-                top.spawn((
-                    Node {
-                        padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BackgroundColor(COLOR_SURFACE),
-                    BorderColor(COLOR_FLAG_GREEN),
-                    BorderRadius::all(Val::Px(8.0)),
-                ))
-                .with_children(|banner| {
-                    banner.spawn((
-                        Text::new(""),
-                        TextFont {
-                            font_size: 13.0,
-                            ..default()
-                        },
-                        TextColor(COLOR_FLAG_GREEN),
-                        LocalizedText::new("race_control.flag_green"),
-                        HudBannerText,
-                    ));
+                top.spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(8.0),
+                    align_items: AlignItems::FlexEnd,
+                    ..default()
+                })
+                .with_children(|right_col| {
+                    right_col
+                        .spawn((
+                            Node {
+                                padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+                                border: UiRect::all(Val::Px(1.0)),
+                                ..default()
+                            },
+                            BackgroundColor(COLOR_SURFACE),
+                            BorderColor(COLOR_FLAG_GREEN),
+                            BorderRadius::all(Val::Px(8.0)),
+                        ))
+                        .with_children(|banner| {
+                            banner.spawn((
+                                Text::new(""),
+                                TextFont {
+                                    font_size: 13.0,
+                                    ..default()
+                                },
+                                TextColor(COLOR_FLAG_GREEN),
+                                LocalizedText::new("race_control.flag_green"),
+                                HudBannerText,
+                            ));
+                        });
+                    super::director_panel::spawn_radio_banner(right_col);
                 });
             });
 
-            // Bottom bar: Speed telemetry + Camera mode badge & hints
+            // Bottom bar: Speed telemetry + Director panel + Camera mode badge & hints
             root.spawn(Node {
                 justify_content: JustifyContent::SpaceBetween,
                 align_items: AlignItems::FlexEnd,
@@ -166,6 +178,8 @@ pub fn spawn_hud(mut commands: Commands) {
                         HudSpeedText,
                     ));
                 });
+
+                super::director_panel::spawn_director_panel(bot);
 
                 bot.spawn((
                     Node {
@@ -329,7 +343,12 @@ pub fn handle_pause_toggle(
     match state.get() {
         AppState::Racing => next_state.set(AppState::Paused),
         AppState::Paused => next_state.set(AppState::Racing),
-        AppState::CareerStub => next_state.set(AppState::Home),
+        AppState::QuickRaceSetup
+        | AppState::PreRaceStrategy
+        | AppState::CareerCreator
+        | AppState::CareerHub
+        | AppState::WeekendHub
+        | AppState::RaceResults => next_state.set(AppState::Home),
         AppState::Home => {}
     }
 }

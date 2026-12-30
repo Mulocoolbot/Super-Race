@@ -242,6 +242,7 @@ pub enum ImpactSurface {
     Asphalt = 4,
     Gravel = 5,
     TrackDebris = 6,
+    ConcreteBarrier = 7,
 }
 
 #[repr(u8)]

@@ -518,10 +518,12 @@ fn audit_i18n_zero_hardcoded_ui_and_full_parity() {
         }
     }
 
-    let allowed_arg_names: BTreeSet<&str> =
-        ["value", "current", "total", "pos", "speed", "temp", "count"]
-            .into_iter()
-            .collect();
+    let allowed_arg_names: BTreeSet<&str> = [
+        "value", "current", "total", "pos", "speed", "temp", "count", "laps", "length", "alt",
+        "offset", "prob", "lap", "round", "pts", "gap", "bias", "num", "code", "scale", "sector",
+    ]
+    .into_iter()
+    .collect();
     let ui_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
     for entry in fs::read_dir(&ui_dir).expect("read ui dir") {
         let path = entry.expect("entry").path();
@@ -560,7 +562,7 @@ fn audit_i18n_zero_hardcoded_ui_and_full_parity() {
 fn audit_glb_manifest_sha256_and_all_contract_nodes() {
     let assets = repo_assets_dir();
     let manifest = AssetManifest::load(&assets).expect("load asset_manifest.json");
-    assert_eq!(manifest.models.len(), 8);
+    assert_eq!(manifest.models.len(), 32);
     assert_eq!(manifest.liveries.len(), 10);
     manifest
         .verify_sha256(&assets)

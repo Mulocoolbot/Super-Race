@@ -1,458 +1,885 @@
 {
+  "schema_version": 2,
   "name": "Autodromo Nazionale Monza",
   "pit_loss_sec": 23.5,
   "wear_severity": 0.45,
-  "overtaking_difficulty": 0.30,
+  "overtaking_difficulty": 0.3,
+  "meta": {
+    "slug": "monza",
+    "official_name": "Autodromo Nazionale Monza",
+    "name_key": "track.name_monza",
+    "country_code": "ITA",
+    "direction": "clockwise",
+    "lap_length_m": 5792.96,
+    "full_race_laps": 53,
+    "altitude_m": 180.0,
+    "is_street_circuit": false
+  },
+  "environment": {
+    "sun_azimuth_deg": 145.0,
+    "sun_elevation_start_deg": 48.0,
+    "sun_elevation_end_deg": 38.0,
+    "floodlights_enabled": false,
+    "ambient_sky_tint_hex": "#8EB4DE",
+    "prop_density": 0.75,
+    "biome_id": "european_parkland",
+    "lighting_profile": "afternoon",
+    "sector_chunk_length_m": 200.0
+  },
   "climate_profile": {
     "calendar_month": 9,
     "season_round": 16,
     "climate_zone": "Mediterranean",
     "session_time": "Afternoon",
     "full_race_laps": 53,
-    "ambient_temp_range_c": [22.0, 30.0],
-    "solar_heating_delta_c": [12.0, 20.0],
+    "ambient_temp_range_c": [
+      22.0,
+      30.0
+    ],
+    "solar_heating_delta_c": [
+      12.0,
+      20.0
+    ],
     "prob_dry_stable": 0.82,
     "prob_dry_to_wet": 0.08,
     "prob_wet_to_dry": 0.05,
     "prob_changeable": 0.05
   },
-  "control_points": [
-    {
-      "x": 0.0,
-      "y": 0.0,
-      "elevation": 0.0,
-      "width_left": 6.8,
-      "width_right": 6.8,
-      "barrier_offset_left": 16.0,
-      "barrier_offset_right": 14.0
-    },
-    {
-      "x": 0.0,
-      "y": 189.85,
-      "elevation": 0.5,
-      "width_left": 6.8,
-      "width_right": 6.8,
-      "barrier_offset_left": 16.0,
-      "barrier_offset_right": 14.0
-    },
-    {
-      "x": 0.0,
-      "y": 396.95,
-      "elevation": 1.0,
-      "width_left": 6.8,
-      "width_right": 6.8,
-      "barrier_offset_left": 16.0,
-      "barrier_offset_right": 14.0
-    },
-    {
-      "x": 0.0,
-      "y": 552.28,
-      "elevation": 1.2,
-      "width_left": 6.5,
-      "width_right": 6.5,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 16.0
-    },
-    {
-      "x": 1.73,
-      "y": 612.69,
-      "elevation": 1.2,
-      "width_left": 6.2,
-      "width_right": 6.2,
-      "barrier_offset_left": 22.0,
-      "barrier_offset_right": 22.0
-    },
-    {
-      "x": 20.71,
-      "y": 636.85,
-      "elevation": 1.1,
-      "width_left": 6.0,
-      "width_right": 6.0,
-      "barrier_offset_left": 24.0,
-      "barrier_offset_right": 22.0
-    },
-    {
-      "x": 39.7,
-      "y": 655.83,
-      "elevation": 1.0,
-      "width_left": 6.0,
-      "width_right": 6.0,
-      "barrier_offset_left": 22.0,
-      "barrier_offset_right": 24.0
-    },
-    {
-      "x": 44.87,
-      "y": 697.25,
-      "elevation": 0.9,
-      "width_left": 6.2,
-      "width_right": 6.2,
-      "barrier_offset_left": 20.0,
-      "barrier_offset_right": 20.0
-    },
-    {
-      "x": 58.68,
-      "y": 785.27,
-      "elevation": 0.5,
-      "width_left": 6.8,
-      "width_right": 6.8,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 24.0
-    },
-    {
-      "x": 96.65,
-      "y": 914.71,
-      "elevation": 0.2,
-      "width_left": 7.0,
-      "width_right": 7.0,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 26.0
-    },
-    {
-      "x": 168.27,
-      "y": 1044.16,
-      "elevation": 0.8,
-      "width_left": 7.0,
-      "width_right": 7.0,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 26.0
-    },
-    {
-      "x": 276.14,
-      "y": 1160.65,
-      "elevation": 1.8,
-      "width_left": 6.8,
-      "width_right": 6.8,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 24.0
-    },
-    {
-      "x": 405.58,
-      "y": 1264.2,
-      "elevation": 3.0,
-      "width_left": 6.6,
-      "width_right": 6.6,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 22.0
-    },
-    {
-      "x": 539.34,
-      "y": 1363.44,
-      "elevation": 4.5,
-      "width_left": 6.5,
-      "width_right": 6.5,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 668.78,
-      "y": 1460.09,
-      "elevation": 6.0,
-      "width_left": 6.5,
-      "width_right": 6.5,
-      "barrier_offset_left": 20.0,
-      "barrier_offset_right": 20.0
-    },
-    {
-      "x": 720.55,
-      "y": 1499.79,
-      "elevation": 6.4,
-      "width_left": 6.0,
-      "width_right": 6.0,
-      "barrier_offset_left": 24.0,
-      "barrier_offset_right": 22.0
-    },
-    {
-      "x": 743.85,
-      "y": 1544.66,
-      "elevation": 6.8,
-      "width_left": 6.0,
-      "width_right": 6.0,
-      "barrier_offset_left": 22.0,
-      "barrier_offset_right": 24.0
-    },
-    {
-      "x": 787.0,
-      "y": 1563.64,
-      "elevation": 7.2,
-      "width_left": 6.0,
-      "width_right": 6.0,
-      "barrier_offset_left": 22.0,
-      "barrier_offset_right": 22.0
-    },
-    {
-      "x": 835.32,
-      "y": 1567.1,
-      "elevation": 7.5,
-      "width_left": 6.4,
-      "width_right": 6.4,
-      "barrier_offset_left": 20.0,
-      "barrier_offset_right": 20.0
-    },
-    {
-      "x": 919.03,
-      "y": 1548.97,
-      "elevation": 8.2,
-      "width_left": 6.4,
-      "width_right": 6.4,
-      "barrier_offset_left": 24.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 983.75,
-      "y": 1499.79,
-      "elevation": 9.0,
-      "width_left": 6.4,
-      "width_right": 6.4,
-      "barrier_offset_left": 26.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 1011.36,
-      "y": 1430.75,
-      "elevation": 9.8,
-      "width_left": 6.4,
-      "width_right": 6.4,
-      "barrier_offset_left": 24.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 994.1,
-      "y": 1333.24,
-      "elevation": 10.5,
-      "width_left": 6.4,
-      "width_right": 6.4,
-      "barrier_offset_left": 20.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 956.14,
-      "y": 1255.58,
-      "elevation": 11.2,
-      "width_left": 6.3,
-      "width_right": 6.3,
-      "barrier_offset_left": 24.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 887.1,
-      "y": 1218.47,
-      "elevation": 11.8,
-      "width_left": 6.3,
-      "width_right": 6.3,
-      "barrier_offset_left": 26.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 785.27,
-      "y": 1190.85,
-      "elevation": 11.2,
-      "width_left": 6.6,
-      "width_right": 6.6,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 668.78,
-      "y": 1104.56,
-      "elevation": 9.8,
-      "width_left": 6.6,
-      "width_right": 6.6,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 569.54,
-      "y": 983.75,
-      "elevation": 8.0,
-      "width_left": 6.6,
-      "width_right": 6.6,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 487.56,
-      "y": 849.99,
-      "elevation": 6.2,
-      "width_left": 6.6,
-      "width_right": 6.6,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 427.15,
-      "y": 707.61,
-      "elevation": 4.8,
-      "width_left": 6.6,
-      "width_right": 6.6,
-      "barrier_offset_left": 20.0,
-      "barrier_offset_right": 20.0
-    },
-    {
-      "x": 396.95,
-      "y": 612.69,
-      "elevation": 4.0,
-      "width_left": 6.4,
-      "width_right": 6.4,
-      "barrier_offset_left": 24.0,
-      "barrier_offset_right": 20.0
-    },
-    {
-      "x": 415.94,
-      "y": 526.39,
-      "elevation": 3.6,
-      "width_left": 6.2,
-      "width_right": 6.2,
-      "barrier_offset_left": 24.0,
-      "barrier_offset_right": 24.0
-    },
-    {
-      "x": 386.6,
-      "y": 448.73,
-      "elevation": 3.2,
-      "width_left": 6.2,
-      "width_right": 6.2,
-      "barrier_offset_left": 22.0,
-      "barrier_offset_right": 24.0
-    },
-    {
-      "x": 384.01,
-      "y": 362.43,
-      "elevation": 2.8,
-      "width_left": 6.4,
-      "width_right": 6.4,
-      "barrier_offset_left": 24.0,
-      "barrier_offset_right": 20.0
-    },
-    {
-      "x": 412.48,
-      "y": 276.14,
-      "elevation": 2.4,
-      "width_left": 6.6,
-      "width_right": 6.6,
-      "barrier_offset_left": 20.0,
-      "barrier_offset_right": 20.0
-    },
-    {
-      "x": 429.74,
-      "y": 120.81,
-      "elevation": 1.8,
-      "width_left": 6.8,
-      "width_right": 6.8,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 16.0
-    },
-    {
-      "x": 435.78,
-      "y": -60.41,
-      "elevation": 1.2,
-      "width_left": 6.8,
-      "width_right": 6.8,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 16.0
-    },
-    {
-      "x": 435.78,
-      "y": -250.25,
-      "elevation": 0.7,
-      "width_left": 6.8,
-      "width_right": 6.8,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 16.0
-    },
-    {
-      "x": 433.2,
-      "y": -440.1,
-      "elevation": 0.4,
-      "width_left": 6.8,
-      "width_right": 6.8,
-      "barrier_offset_left": 22.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 422.84,
-      "y": -591.11,
-      "elevation": 0.2,
-      "width_left": 6.8,
-      "width_right": 6.8,
-      "barrier_offset_left": 26.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 384.01,
-      "y": -716.24,
-      "elevation": 0.1,
-      "width_left": 7.2,
-      "width_right": 7.2,
-      "barrier_offset_left": 28.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 310.66,
-      "y": -806.85,
-      "elevation": 0.0,
-      "width_left": 7.4,
-      "width_right": 7.4,
-      "barrier_offset_left": 30.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 211.42,
-      "y": -838.78,
-      "elevation": 0.0,
-      "width_left": 7.4,
-      "width_right": 7.4,
-      "barrier_offset_left": 30.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 110.46,
-      "y": -802.53,
-      "elevation": 0.0,
-      "width_left": 7.2,
-      "width_right": 7.2,
-      "barrier_offset_left": 28.0,
-      "barrier_offset_right": 18.0
-    },
-    {
-      "x": 41.42,
-      "y": -703.29,
-      "elevation": 0.0,
-      "width_left": 7.0,
-      "width_right": 7.0,
-      "barrier_offset_left": 24.0,
-      "barrier_offset_right": 16.0
-    },
-    {
-      "x": 8.63,
-      "y": -556.6,
-      "elevation": 0.0,
-      "width_left": 6.8,
-      "width_right": 6.8,
-      "barrier_offset_left": 20.0,
-      "barrier_offset_right": 15.0
-    },
-    {
-      "x": 0.0,
-      "y": -379.69,
-      "elevation": 0.0,
-      "width_left": 6.8,
-      "width_right": 6.8,
-      "barrier_offset_left": 18.0,
-      "barrier_offset_right": 14.0
-    },
-    {
-      "x": 0.0,
-      "y": -181.22,
-      "elevation": 0.0,
-      "width_left": 6.8,
-      "width_right": 6.8,
-      "barrier_offset_left": 16.0,
-      "barrier_offset_right": 14.0
-    }
-  ],
+  "race_parameters": {
+    "pit_loss_sec": 23.5,
+    "pit_speed_limit_kph": 80.0,
+    "wear_severity": 0.45,
+    "abrasion_level": 0.48,
+    "brake_severity": 0.88,
+    "overtaking_difficulty": 0.3,
+    "safety_car_prob": 0.42,
+    "tyre_stress_mul": 0.52
+  },
+  "spline": {
+    "resample_spacing_m": 4.0,
+    "closed": true,
+    "control_nodes": [
+      {
+        "s": 0.0,
+        "x": 0.0,
+        "y": 0.0,
+        "z": -0.0,
+        "width_l": 6.8,
+        "width_r": 6.8,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Tecpro",
+        "barrier_r": "Armco",
+        "runoff_l_m": 9.2,
+        "runoff_r_m": 7.2,
+        "puddle_bias": 0.18
+      },
+      {
+        "s": 189.85,
+        "x": 0.0,
+        "y": 0.5,
+        "z": -189.85,
+        "width_l": 6.8,
+        "width_r": 6.8,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Tecpro",
+        "runoff_l_m": 9.2,
+        "runoff_r_m": 7.2,
+        "puddle_bias": 0.259
+      },
+      {
+        "s": 396.95,
+        "x": 0.0,
+        "y": 1.0,
+        "z": -396.95,
+        "width_l": 6.8,
+        "width_r": 6.8,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 9.2,
+        "runoff_r_m": 7.2,
+        "puddle_bias": 0.31
+      },
+      {
+        "s": 552.281,
+        "x": 0.0,
+        "y": 1.2,
+        "z": -552.28,
+        "width_l": 6.5,
+        "width_r": 6.5,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 11.5,
+        "runoff_r_m": 9.5,
+        "puddle_bias": 0.316
+      },
+      {
+        "s": 613.01,
+        "x": 1.73,
+        "y": 1.2,
+        "z": -612.69,
+        "width_l": 6.2,
+        "width_r": 6.2,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": true,
+        "barrier_l": "Tecpro",
+        "barrier_r": "Armco",
+        "runoff_l_m": 15.8,
+        "runoff_r_m": 15.8,
+        "puddle_bias": 0.275
+      },
+      {
+        "s": 643.999,
+        "x": 20.71,
+        "y": 1.1,
+        "z": -636.85,
+        "width_l": 6.0,
+        "width_r": 6.0,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": true,
+        "kerb_r": true,
+        "barrier_l": "Armco",
+        "barrier_r": "Tecpro",
+        "runoff_l_m": 18.0,
+        "runoff_r_m": 16.0,
+        "puddle_bias": 0.2
+      },
+      {
+        "s": 671.041,
+        "x": 39.7,
+        "y": 1.0,
+        "z": -655.83,
+        "width_l": 6.0,
+        "width_r": 6.0,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": true,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 16.0,
+        "runoff_r_m": 18.0,
+        "puddle_bias": 0.242
+      },
+      {
+        "s": 713.007,
+        "x": 44.87,
+        "y": 0.9,
+        "z": -697.25,
+        "width_l": 6.2,
+        "width_r": 6.2,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": true,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 13.8,
+        "runoff_r_m": 13.8,
+        "puddle_bias": 0.302
+      },
+      {
+        "s": 802.136,
+        "x": 58.68,
+        "y": 0.5,
+        "z": -785.27,
+        "width_l": 6.8,
+        "width_r": 6.8,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Tecpro",
+        "barrier_r": "Armco",
+        "runoff_l_m": 11.2,
+        "runoff_r_m": 17.2,
+        "puddle_bias": 0.319
+      },
+      {
+        "s": 937.202,
+        "x": 96.65,
+        "y": 0.2,
+        "z": -914.71,
+        "width_l": 7.0,
+        "width_r": 7.0,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": true,
+        "barrier_l": "Armco",
+        "barrier_r": "Tecpro",
+        "runoff_l_m": 11.0,
+        "runoff_r_m": 19.0,
+        "puddle_bias": 0.288
+      },
+      {
+        "s": 1085.467,
+        "x": 168.27,
+        "y": 0.8,
+        "z": -1044.16,
+        "width_l": 7.0,
+        "width_r": 7.0,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": true,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 11.0,
+        "runoff_r_m": 19.0,
+        "puddle_bias": 0.219
+      },
+      {
+        "s": 1244.484,
+        "x": 276.14,
+        "y": 1.8,
+        "z": -1160.65,
+        "width_l": 6.8,
+        "width_r": 6.8,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 11.2,
+        "runoff_r_m": 17.2,
+        "puddle_bias": 0.224
+      },
+      {
+        "s": 1410.318,
+        "x": 405.58,
+        "y": 3.0,
+        "z": -1264.2,
+        "width_l": 6.6,
+        "width_r": 6.6,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Tecpro",
+        "barrier_r": "Armco",
+        "runoff_l_m": 11.4,
+        "runoff_r_m": 15.4,
+        "puddle_bias": 0.291
+      },
+      {
+        "s": 1576.876,
+        "x": 539.34,
+        "y": 4.5,
+        "z": -1363.44,
+        "width_l": 6.5,
+        "width_r": 6.5,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Tecpro",
+        "runoff_l_m": 11.5,
+        "runoff_r_m": 11.5,
+        "puddle_bias": 0.32
+      },
+      {
+        "s": 1738.419,
+        "x": 668.78,
+        "y": 6.0,
+        "z": -1460.09,
+        "width_l": 6.5,
+        "width_r": 6.5,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 13.5,
+        "runoff_r_m": 13.5,
+        "puddle_bias": 0.3
+      },
+      {
+        "s": 1803.844,
+        "x": 720.55,
+        "y": 6.4,
+        "z": -1499.79,
+        "width_l": 6.0,
+        "width_r": 6.0,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": true,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 18.0,
+        "runoff_r_m": 16.0,
+        "puddle_bias": 0.238
+      },
+      {
+        "s": 1854.783,
+        "x": 743.85,
+        "y": 6.8,
+        "z": -1544.66,
+        "width_l": 6.0,
+        "width_r": 6.0,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": true,
+        "barrier_l": "Tecpro",
+        "barrier_r": "Armco",
+        "runoff_l_m": 16.0,
+        "runoff_r_m": 18.0,
+        "puddle_bias": 0.204
+      },
+      {
+        "s": 1902.426,
+        "x": 787.0,
+        "y": 7.2,
+        "z": -1563.64,
+        "width_l": 6.0,
+        "width_r": 6.0,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": true,
+        "barrier_l": "Armco",
+        "barrier_r": "Tecpro",
+        "runoff_l_m": 16.0,
+        "runoff_r_m": 16.0,
+        "puddle_bias": 0.278
+      },
+      {
+        "s": 1951.083,
+        "x": 835.32,
+        "y": 7.5,
+        "z": -1567.1,
+        "width_l": 6.4,
+        "width_r": 6.4,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 13.6,
+        "runoff_r_m": 13.6,
+        "puddle_bias": 0.317
+      },
+      {
+        "s": 2037.149,
+        "x": 919.03,
+        "y": 8.2,
+        "z": -1548.97,
+        "width_l": 6.4,
+        "width_r": 6.4,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 17.6,
+        "runoff_r_m": 11.6,
+        "puddle_bias": 0.309
+      },
+      {
+        "s": 2119.185,
+        "x": 983.75,
+        "y": 9.0,
+        "z": -1499.79,
+        "width_l": 6.4,
+        "width_r": 6.4,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": true,
+        "barrier_l": "Tecpro",
+        "barrier_r": "Armco",
+        "runoff_l_m": 19.6,
+        "runoff_r_m": 11.6,
+        "puddle_bias": 0.255
+      },
+      {
+        "s": 2194.463,
+        "x": 1011.36,
+        "y": 9.8,
+        "z": -1430.75,
+        "width_l": 6.4,
+        "width_r": 6.4,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Tecpro",
+        "runoff_l_m": 17.6,
+        "runoff_r_m": 11.6,
+        "puddle_bias": 0.185
+      },
+      {
+        "s": 2294.137,
+        "x": 994.1,
+        "y": 10.5,
+        "z": -1333.24,
+        "width_l": 6.4,
+        "width_r": 6.4,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 13.6,
+        "runoff_r_m": 11.6,
+        "puddle_bias": 0.263
+      },
+      {
+        "s": 2381.298,
+        "x": 956.14,
+        "y": 11.2,
+        "z": -1255.58,
+        "width_l": 6.3,
+        "width_r": 6.3,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": true,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 17.7,
+        "runoff_r_m": 11.7,
+        "puddle_bias": 0.312
+      },
+      {
+        "s": 2460.326,
+        "x": 887.1,
+        "y": 11.8,
+        "z": -1218.47,
+        "width_l": 6.3,
+        "width_r": 6.3,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Tecpro",
+        "barrier_r": "Armco",
+        "runoff_l_m": 19.7,
+        "runoff_r_m": 11.7,
+        "puddle_bias": 0.315
+      },
+      {
+        "s": 2566.105,
+        "x": 785.27,
+        "y": 11.2,
+        "z": -1190.85,
+        "width_l": 6.6,
+        "width_r": 6.6,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Tecpro",
+        "runoff_l_m": 11.4,
+        "runoff_r_m": 11.4,
+        "puddle_bias": 0.271
+      },
+      {
+        "s": 2711.607,
+        "x": 668.78,
+        "y": 9.8,
+        "z": -1104.56,
+        "width_l": 6.6,
+        "width_r": 6.6,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 11.4,
+        "runoff_r_m": 11.4,
+        "puddle_bias": 0.195
+      },
+      {
+        "s": 2868.194,
+        "x": 569.54,
+        "y": 8.0,
+        "z": -983.75,
+        "width_l": 6.6,
+        "width_r": 6.6,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 11.4,
+        "runoff_r_m": 11.4,
+        "puddle_bias": 0.246
+      },
+      {
+        "s": 3025.21,
+        "x": 487.56,
+        "y": 6.2,
+        "z": -849.99,
+        "width_l": 6.6,
+        "width_r": 6.6,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Tecpro",
+        "barrier_r": "Armco",
+        "runoff_l_m": 11.4,
+        "runoff_r_m": 11.4,
+        "puddle_bias": 0.304
+      },
+      {
+        "s": 3179.967,
+        "x": 427.15,
+        "y": 4.8,
+        "z": -707.61,
+        "width_l": 6.6,
+        "width_r": 6.6,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Tecpro",
+        "runoff_l_m": 13.4,
+        "runoff_r_m": 13.4,
+        "puddle_bias": 0.319
+      },
+      {
+        "s": 3280.042,
+        "x": 396.95,
+        "y": 4.0,
+        "z": -612.69,
+        "width_l": 6.4,
+        "width_r": 6.4,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": true,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 17.6,
+        "runoff_r_m": 13.6,
+        "puddle_bias": 0.285
+      },
+      {
+        "s": 3369.024,
+        "x": 415.94,
+        "y": 3.6,
+        "z": -526.39,
+        "width_l": 6.2,
+        "width_r": 6.2,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": true,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 17.8,
+        "runoff_r_m": 17.8,
+        "puddle_bias": 0.215
+      },
+      {
+        "s": 3452.493,
+        "x": 386.6,
+        "y": 3.2,
+        "z": -448.73,
+        "width_l": 6.2,
+        "width_r": 6.2,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": true,
+        "barrier_l": "Tecpro",
+        "barrier_r": "Armco",
+        "runoff_l_m": 15.8,
+        "runoff_r_m": 17.8,
+        "puddle_bias": 0.228
+      },
+      {
+        "s": 3539.235,
+        "x": 384.01,
+        "y": 2.8,
+        "z": -362.43,
+        "width_l": 6.4,
+        "width_r": 6.4,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": true,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Tecpro",
+        "runoff_l_m": 17.6,
+        "runoff_r_m": 13.6,
+        "puddle_bias": 0.294
+      },
+      {
+        "s": 3630.296,
+        "x": 412.48,
+        "y": 2.4,
+        "z": -276.14,
+        "width_l": 6.6,
+        "width_r": 6.6,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 13.4,
+        "runoff_r_m": 13.4,
+        "puddle_bias": 0.32
+      },
+      {
+        "s": 3786.706,
+        "x": 429.74,
+        "y": 1.8,
+        "z": -120.81,
+        "width_l": 6.8,
+        "width_r": 6.8,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 11.2,
+        "runoff_r_m": 9.2,
+        "puddle_bias": 0.297
+      },
+      {
+        "s": 3968.051,
+        "x": 435.78,
+        "y": 1.2,
+        "z": 60.41,
+        "width_l": 6.8,
+        "width_r": 6.8,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Tecpro",
+        "barrier_r": "Armco",
+        "runoff_l_m": 11.2,
+        "runoff_r_m": 9.2,
+        "puddle_bias": 0.233
+      },
+      {
+        "s": 4157.896,
+        "x": 435.78,
+        "y": 0.7,
+        "z": 250.25,
+        "width_l": 6.8,
+        "width_r": 6.8,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Tecpro",
+        "runoff_l_m": 11.2,
+        "runoff_r_m": 9.2,
+        "puddle_bias": 0.209
+      },
+      {
+        "s": 4347.774,
+        "x": 433.2,
+        "y": 0.4,
+        "z": 440.1,
+        "width_l": 6.8,
+        "width_r": 6.8,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 15.2,
+        "runoff_r_m": 11.2,
+        "puddle_bias": 0.281
+      },
+      {
+        "s": 4499.29,
+        "x": 422.84,
+        "y": 0.2,
+        "z": 591.11,
+        "width_l": 6.8,
+        "width_r": 6.8,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 19.2,
+        "runoff_r_m": 11.2,
+        "puddle_bias": 0.318
+      },
+      {
+        "s": 4630.813,
+        "x": 384.01,
+        "y": 0.1,
+        "z": 716.24,
+        "width_l": 7.2,
+        "width_r": 7.2,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Tecpro",
+        "barrier_r": "Armco",
+        "runoff_l_m": 20.8,
+        "runoff_r_m": 10.8,
+        "puddle_bias": 0.307
+      },
+      {
+        "s": 4748.441,
+        "x": 310.66,
+        "y": 0.0,
+        "z": 806.85,
+        "width_l": 7.4,
+        "width_r": 7.4,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": true,
+        "barrier_l": "Armco",
+        "barrier_r": "Tecpro",
+        "runoff_l_m": 22.6,
+        "runoff_r_m": 10.6,
+        "puddle_bias": 0.251
+      },
+      {
+        "s": 4854.223,
+        "x": 211.42,
+        "y": 0.0,
+        "z": 838.78,
+        "width_l": 7.4,
+        "width_r": 7.4,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": true,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 22.6,
+        "runoff_r_m": 10.6,
+        "puddle_bias": 0.189
+      },
+      {
+        "s": 4963.143,
+        "x": 110.46,
+        "y": 0.0,
+        "z": 802.53,
+        "width_l": 7.2,
+        "width_r": 7.2,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": true,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 20.8,
+        "runoff_r_m": 10.8,
+        "puddle_bias": 0.267
+      },
+      {
+        "s": 5085.245,
+        "x": 41.42,
+        "y": 0.0,
+        "z": 703.29,
+        "width_l": 7.0,
+        "width_r": 7.0,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": true,
+        "barrier_l": "Tecpro",
+        "barrier_r": "Armco",
+        "runoff_l_m": 17.0,
+        "runoff_r_m": 9.0,
+        "puddle_bias": 0.314
+      },
+      {
+        "s": 5236.045,
+        "x": 8.63,
+        "y": 0.0,
+        "z": 556.6,
+        "width_l": 6.8,
+        "width_r": 6.8,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Tecpro",
+        "runoff_l_m": 13.2,
+        "runoff_r_m": 8.2,
+        "puddle_bias": 0.314
+      },
+      {
+        "s": 5413.265,
+        "x": 0.0,
+        "y": 0.0,
+        "z": 379.69,
+        "width_l": 6.8,
+        "width_r": 6.8,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 11.2,
+        "runoff_r_m": 7.2,
+        "puddle_bias": 0.267
+      },
+      {
+        "s": 5611.743,
+        "x": 0.0,
+        "y": 0.0,
+        "z": 181.22,
+        "width_l": 6.8,
+        "width_r": 6.8,
+        "banking_rad": 0.0,
+        "grip_mul": 1.0,
+        "kerb_l": false,
+        "kerb_r": false,
+        "barrier_l": "Armco",
+        "barrier_r": "Armco",
+        "runoff_l_m": 9.2,
+        "runoff_r_m": 7.2,
+        "puddle_bias": 0.19
+      }
+    ]
+  },
   "sector_splits_m": [
-    1930.0,
-    3720.0
+    1930.99,
+    3861.97
   ],
   "drs_zones": [
     {
@@ -473,220 +900,409 @@
     "pit_lane_points": [
       {
         "x": 4.2,
-        "y": -400.0,
+        "y": 0.0,
+        "z": 400.0,
         "elevation": 0.0
       },
       {
         "x": 11.5,
-        "y": -320.0,
-        "elevation": 0.0
-      },
-      {
-        "x": 12.5,
-        "y": -180.0,
+        "y": 0.0,
+        "z": 320.0,
         "elevation": 0.0
       },
       {
         "x": 12.5,
         "y": 0.0,
+        "z": 180.0,
         "elevation": 0.0
       },
       {
         "x": 12.5,
-        "y": 180.0,
+        "y": 0.0,
+        "z": -0.0,
+        "elevation": 0.0
+      },
+      {
+        "x": 12.5,
+        "y": 0.4,
+        "z": -180.0,
         "elevation": 0.4
       },
       {
         "x": 12.5,
-        "y": 320.0,
+        "y": 0.8,
+        "z": -320.0,
         "elevation": 0.8
       },
       {
         "x": 11.0,
-        "y": 395.0,
+        "y": 0.9,
+        "z": -395.0,
         "elevation": 0.9
       },
       {
         "x": 4.0,
-        "y": 460.0,
+        "y": 1.0,
+        "z": -460.0,
         "elevation": 1.0
       }
     ],
     "pit_boxes": [
       {
-        "team_id": 0,
+        "team_index": 0,
         "s_m": 5658.0,
         "x": 12.5,
-        "y": -135.0,
+        "y": 0.0,
+        "z": 135.0,
         "elevation": 0.0
       },
       {
-        "team_id": 1,
+        "team_index": 1,
         "s_m": 5703.0,
         "x": 12.5,
-        "y": -90.0,
+        "y": 0.0,
+        "z": 90.0,
         "elevation": 0.0
       },
       {
-        "team_id": 2,
+        "team_index": 2,
         "s_m": 5748.0,
         "x": 12.5,
-        "y": -45.0,
+        "y": 0.0,
+        "z": 45.0,
         "elevation": 0.0
       },
       {
-        "team_id": 3,
+        "team_index": 3,
         "s_m": 0.0,
         "x": 12.5,
         "y": 0.0,
+        "z": -0.0,
         "elevation": 0.0
       },
       {
-        "team_id": 4,
+        "team_index": 4,
         "s_m": 45.0,
         "x": 12.5,
-        "y": 45.0,
+        "y": 0.1,
+        "z": -45.0,
         "elevation": 0.1
       },
       {
-        "team_id": 5,
+        "team_index": 5,
         "s_m": 90.0,
         "x": 12.5,
-        "y": 90.0,
+        "y": 0.2,
+        "z": -90.0,
         "elevation": 0.2
       },
       {
-        "team_id": 6,
+        "team_index": 6,
         "s_m": 135.0,
         "x": 12.5,
-        "y": 135.0,
+        "y": 0.3,
+        "z": -135.0,
         "elevation": 0.3
       },
       {
-        "team_id": 7,
+        "team_index": 7,
         "s_m": 180.0,
         "x": 12.5,
-        "y": 180.0,
+        "y": 0.4,
+        "z": -180.0,
         "elevation": 0.4
       },
       {
-        "team_id": 8,
+        "team_index": 8,
         "s_m": 225.0,
         "x": 12.5,
-        "y": 225.0,
+        "y": 0.53,
+        "z": -225.0,
         "elevation": 0.53
       },
       {
-        "team_id": 9,
+        "team_index": 9,
         "s_m": 270.0,
         "x": 12.5,
-        "y": 270.0,
+        "y": 0.66,
+        "z": -270.0,
         "elevation": 0.66
       }
     ]
   },
-  "grid_slots": [
+  "starting_grid": {
+    "slot_count": 20,
+    "slots": [
+      {
+        "position": 1,
+        "s_m": 5780.0,
+        "lateral_offset_m": -2.2
+      },
+      {
+        "position": 2,
+        "s_m": 5772.0,
+        "lateral_offset_m": 2.2
+      },
+      {
+        "position": 3,
+        "s_m": 5764.0,
+        "lateral_offset_m": -2.2
+      },
+      {
+        "position": 4,
+        "s_m": 5756.0,
+        "lateral_offset_m": 2.2
+      },
+      {
+        "position": 5,
+        "s_m": 5748.0,
+        "lateral_offset_m": -2.2
+      },
+      {
+        "position": 6,
+        "s_m": 5740.0,
+        "lateral_offset_m": 2.2
+      },
+      {
+        "position": 7,
+        "s_m": 5732.0,
+        "lateral_offset_m": -2.2
+      },
+      {
+        "position": 8,
+        "s_m": 5724.0,
+        "lateral_offset_m": 2.2
+      },
+      {
+        "position": 9,
+        "s_m": 5716.0,
+        "lateral_offset_m": -2.2
+      },
+      {
+        "position": 10,
+        "s_m": 5708.0,
+        "lateral_offset_m": 2.2
+      },
+      {
+        "position": 11,
+        "s_m": 5700.0,
+        "lateral_offset_m": -2.2
+      },
+      {
+        "position": 12,
+        "s_m": 5692.0,
+        "lateral_offset_m": 2.2
+      },
+      {
+        "position": 13,
+        "s_m": 5684.0,
+        "lateral_offset_m": -2.2
+      },
+      {
+        "position": 14,
+        "s_m": 5676.0,
+        "lateral_offset_m": 2.2
+      },
+      {
+        "position": 15,
+        "s_m": 5668.0,
+        "lateral_offset_m": -2.2
+      },
+      {
+        "position": 16,
+        "s_m": 5660.0,
+        "lateral_offset_m": 2.2
+      },
+      {
+        "position": 17,
+        "s_m": 5652.0,
+        "lateral_offset_m": -2.2
+      },
+      {
+        "position": 18,
+        "s_m": 5644.0,
+        "lateral_offset_m": 2.2
+      },
+      {
+        "position": 19,
+        "s_m": 5636.0,
+        "lateral_offset_m": -2.2
+      },
+      {
+        "position": 20,
+        "s_m": 5628.0,
+        "lateral_offset_m": 2.2
+      }
+    ]
+  },
+  "marshal_posts": [
     {
-      "position": 1,
-      "s_m": 5780.0,
-      "lateral_offset_m": -2.2
+      "post_id": 0,
+      "s_m": 241.37,
+      "side": "Right",
+      "offset_m": 10.0,
+      "sector": 1
     },
     {
-      "position": 2,
-      "s_m": 5772.0,
-      "lateral_offset_m": 2.2
+      "post_id": 1,
+      "s_m": 724.12,
+      "side": "Left",
+      "offset_m": 9.4,
+      "sector": 1
     },
     {
-      "position": 3,
-      "s_m": 5764.0,
-      "lateral_offset_m": -2.2
+      "post_id": 2,
+      "s_m": 1206.87,
+      "side": "Right",
+      "offset_m": 10.0,
+      "sector": 1
     },
     {
-      "position": 4,
-      "s_m": 5756.0,
-      "lateral_offset_m": 2.2
+      "post_id": 3,
+      "s_m": 1689.61,
+      "side": "Left",
+      "offset_m": 9.7,
+      "sector": 1
     },
     {
-      "position": 5,
-      "s_m": 5748.0,
-      "lateral_offset_m": -2.2
+      "post_id": 4,
+      "s_m": 2172.36,
+      "side": "Right",
+      "offset_m": 9.6,
+      "sector": 2
     },
     {
-      "position": 6,
-      "s_m": 5740.0,
-      "lateral_offset_m": 2.2
+      "post_id": 5,
+      "s_m": 2655.11,
+      "side": "Left",
+      "offset_m": 9.8,
+      "sector": 2
     },
     {
-      "position": 7,
-      "s_m": 5732.0,
-      "lateral_offset_m": -2.2
+      "post_id": 6,
+      "s_m": 3137.85,
+      "side": "Right",
+      "offset_m": 9.8,
+      "sector": 2
     },
     {
-      "position": 8,
-      "s_m": 5724.0,
-      "lateral_offset_m": 2.2
+      "post_id": 7,
+      "s_m": 3620.6,
+      "side": "Left",
+      "offset_m": 9.8,
+      "sector": 2
     },
     {
-      "position": 9,
-      "s_m": 5716.0,
-      "lateral_offset_m": -2.2
+      "post_id": 8,
+      "s_m": 4103.35,
+      "side": "Right",
+      "offset_m": 10.0,
+      "sector": 3
     },
     {
-      "position": 10,
-      "s_m": 5708.0,
-      "lateral_offset_m": 2.2
+      "post_id": 9,
+      "s_m": 4586.09,
+      "side": "Left",
+      "offset_m": 10.4,
+      "sector": 3
     },
     {
-      "position": 11,
-      "s_m": 5700.0,
-      "lateral_offset_m": -2.2
+      "post_id": 10,
+      "s_m": 5068.84,
+      "side": "Right",
+      "offset_m": 10.2,
+      "sector": 3
     },
     {
-      "position": 12,
-      "s_m": 5692.0,
-      "lateral_offset_m": 2.2
-    },
-    {
-      "position": 13,
-      "s_m": 5684.0,
-      "lateral_offset_m": -2.2
-    },
-    {
-      "position": 14,
-      "s_m": 5676.0,
-      "lateral_offset_m": 2.2
-    },
-    {
-      "position": 15,
-      "s_m": 5668.0,
-      "lateral_offset_m": -2.2
-    },
-    {
-      "position": 16,
-      "s_m": 5660.0,
-      "lateral_offset_m": 2.2
-    },
-    {
-      "position": 17,
-      "s_m": 5652.0,
-      "lateral_offset_m": -2.2
-    },
-    {
-      "position": 18,
-      "s_m": 5644.0,
-      "lateral_offset_m": 2.2
-    },
-    {
-      "position": 19,
-      "s_m": 5636.0,
-      "lateral_offset_m": -2.2
-    },
-    {
-      "position": 20,
-      "s_m": 5628.0,
-      "lateral_offset_m": 2.2
+      "post_id": 11,
+      "s_m": 5551.59,
+      "side": "Left",
+      "offset_m": 10.0,
+      "sector": 3
     }
   ],
+  "broadcast_metadata": {
+    "speed_trap_s": 811.01,
+    "sectors": [
+      {
+        "sector": 1,
+        "start_s": 0.0,
+        "end_s": 1930.99
+      },
+      {
+        "sector": 2,
+        "start_s": 1930.99,
+        "end_s": 3861.97
+      },
+      {
+        "sector": 3,
+        "start_s": 3861.97,
+        "end_s": 5792.96
+      }
+    ],
+    "corners": [
+      {
+        "name": "T1",
+        "s_apex": 405.51,
+        "kind": "HeavyBraking",
+        "camera_fov_hint": 28.0
+      },
+      {
+        "name": "T2",
+        "s_apex": 984.8,
+        "kind": "HighSpeed",
+        "camera_fov_hint": 34.0
+      },
+      {
+        "name": "T3",
+        "s_apex": 1564.1,
+        "kind": "Hairpin",
+        "camera_fov_hint": 26.0
+      },
+      {
+        "name": "T4",
+        "s_apex": 2143.4,
+        "kind": "Chicane",
+        "camera_fov_hint": 30.0
+      },
+      {
+        "name": "T5",
+        "s_apex": 2722.69,
+        "kind": "Sweep",
+        "camera_fov_hint": 36.0
+      },
+      {
+        "name": "T6",
+        "s_apex": 3301.99,
+        "kind": "HeavyBraking",
+        "camera_fov_hint": 28.0
+      },
+      {
+        "name": "T7",
+        "s_apex": 3881.28,
+        "kind": "HighSpeed",
+        "camera_fov_hint": 34.0
+      },
+      {
+        "name": "T8",
+        "s_apex": 4460.58,
+        "kind": "Hairpin",
+        "camera_fov_hint": 26.0
+      },
+      {
+        "name": "T9",
+        "s_apex": 5039.88,
+        "kind": "Chicane",
+        "camera_fov_hint": 30.0
+      },
+      {
+        "name": "T10",
+        "s_apex": 5619.17,
+        "kind": "Sweep",
+        "camera_fov_hint": 36.0
+      }
+    ]
+  },
   "kerbs": [
     {
       "start_s_m": 595.0,

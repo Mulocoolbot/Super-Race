@@ -65,6 +65,10 @@ pub struct SimFrameBridge {
     pub track: Track,
     pub active_running: bool,
     pub session_seed: u64,
+    pub player_car_id: usize,
+    pub player_team_id: u8,
+    pub active_track_slug: String,
+    pub team_names: [String; 10],
 }
 
 impl SimFrameBridge {
@@ -99,6 +103,14 @@ impl SimFrameBridge {
                 .unwrap_or_else(|| "#D91E2A".to_string())
         });
 
+        let team_names: [String; 10] = std::array::from_fn(|t| {
+            manager
+                .teams()
+                .get(t)
+                .map(|tm| tm.name.clone())
+                .unwrap_or_default()
+        });
+
         let (world, engineer) = build_world_and_engineer(&track, &resolved, &surrogate, seed)?;
         let initial_frame = world.snapshot_telemetry();
         let prev_frame = initial_frame.clone();
@@ -120,9 +132,44 @@ impl SimFrameBridge {
             track,
             active_running: true,
             session_seed: seed,
+            player_car_id: 0,
+            player_team_id: 0,
+            active_track_slug: "monza".to_string(),
+            team_names,
         };
         bridge.recompute_interpolated(1.0);
         Ok(bridge)
+    }
+
+    pub fn load_session_track(
+        &mut self,
+        assets_root: &Path,
+        slug: &str,
+        cfg: SessionConfig,
+        roster: [ResolvedDriver; NUM_CARS],
+        plans: [sim_core::StintPlan; NUM_CARS],
+    ) -> Result<(), String> {
+        let track_rel = format!("tracks/{slug}.json");
+        let track = load_track_from_path(&assets_root.join(track_rel))
+            .map_err(|e| format!("load {slug}.json: {e}"))?;
+        let difficulty = cfg.difficulty;
+        let player_car_id = cfg.player_car_id;
+        let world = SimWorld::from_session_config(track.clone(), cfg, &roster)
+            .map_err(|e| format!("build SimWorld for {slug}: {e}"))?;
+        let engineer = RaceEngineer::new(difficulty, plans, player_car_id, track.pit_loss_sec);
+        self.track = track;
+        self.roster_drivers = roster;
+        self.player_car_id = player_car_id;
+        self.player_team_id = (player_car_id / sim_core::CARS_PER_TEAM) as u8;
+        self.active_track_slug = slug.to_string();
+        self.session_seed = world.seed();
+        self.world = world;
+        self.engineer = engineer;
+        self.world.write_telemetry_into(&mut self.curr_frame);
+        self.world.write_telemetry_into(&mut self.prev_frame);
+        self.recompute_interpolated(1.0);
+        self.active_running = true;
+        Ok(())
     }
 
     pub fn restart_quick_race(&mut self, next_seed: u64) {

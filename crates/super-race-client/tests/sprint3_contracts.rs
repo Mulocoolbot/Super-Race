@@ -199,11 +199,11 @@ fn debris_fast_forward_tether_and_history_budget() {
 fn asset_manifest_loads_and_matches_sha256() {
     let assets = repo_assets_dir();
     let manifest = AssetManifest::load(&assets).expect("load asset_manifest.json");
-    assert_eq!(manifest.models.len(), 8);
+    assert_eq!(manifest.models.len(), 32);
     assert_eq!(manifest.liveries.len(), 10);
     manifest
         .verify_sha256(&assets)
-        .expect("all 8 GLBs and 10 liveries match SHA-256");
+        .expect("all 32 GLBs and 10 liveries match SHA-256");
 }
 
 #[test]

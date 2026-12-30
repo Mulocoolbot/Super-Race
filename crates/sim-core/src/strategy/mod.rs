@@ -1,6 +1,7 @@
 pub mod difficulty;
 pub mod in_race;
 pub mod pre_race;
+pub mod validator;
 
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -12,6 +13,9 @@ pub use in_race::{
     UNDERCUT_MIN_STUCK_LAPS, VSC_SC_PIT_LOSS_DISCOUNT,
 };
 pub use pre_race::{PlannedStop, PreRaceStrategist, StintPlan};
+pub use validator::{
+    compound_dry_bit, distinct_dry_count, LegalStrategyValidator, StrategyValidationError,
+};
 
 use crate::track::Track;
 use crate::tyres::TyreCompound;

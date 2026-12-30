@@ -301,7 +301,7 @@ fn verify_asset_manifest_budgets_report() {
     let manifest = AssetManifest::load(&assets).expect("load asset_manifest.json");
     manifest.verify_sha256(&assets).expect("verify SHA-256");
 
-    assert_eq!(manifest.models.len(), 8);
+    assert_eq!(manifest.models.len(), 32);
     assert_eq!(manifest.liveries.len(), 10);
 
     let budgets: &[(&str, u32)] = &[

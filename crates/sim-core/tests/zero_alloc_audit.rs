@@ -200,4 +200,30 @@ fn audit_sprint15_zero_hot_loop_allocations() {
         step_ai_into_allocs, 0,
         "SimWorld::step_ai_into allocated {step_ai_into_allocs} times during 300 ticks"
     );
+
+    // Sprint 4 check: zero heap allocations during active crash + hazard + Marshal FSM ticks.
+    let mut crash_world = SimWorld::new(load_track_from_path(&path).expect("load monza"), 202644);
+    crash_world
+        .reset_car_on_track(0, 180.0, 0.0, 75.0, TyreCompound::Soft, 0.2, 95.0, 35.0)
+        .expect("reset 0");
+    let samp = load_track_from_path(&path)
+        .expect("monza")
+        .sample_at_s(180.0);
+    crash_world.cars_mut()[0].vehicle.pos = [
+        samp.pos[0] + samp.normal[0] * (samp.barrier_right - 0.96),
+        samp.pos[1] + samp.normal[1] * (samp.barrier_right - 0.96),
+    ];
+    crash_world.cars_mut()[0].vehicle.vel = [samp.normal[0] * 32.0, samp.normal[1] * 32.0];
+    let mut crash_frame = crash_world.snapshot_telemetry();
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    COUNT_ENABLED.store(true, Ordering::SeqCst);
+    for _ in 0..300 {
+        crash_world.step_into(&actions, &mut crash_frame);
+    }
+    COUNT_ENABLED.store(false, Ordering::SeqCst);
+    let crash_allocs = ALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(
+        crash_allocs, 0,
+        "SimWorld::step_into allocated {crash_allocs} times during active crash/hazard/marshal ticks"
+    );
 }

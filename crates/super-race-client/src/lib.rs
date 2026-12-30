@@ -1,11 +1,13 @@
 pub mod assets_loader;
 pub mod camera;
+pub mod cockpit;
 pub mod crash_fx;
 pub mod culling;
 pub mod fx;
 pub mod i18n;
 pub mod materials;
 pub mod rendering;
+pub mod session;
 pub mod settings;
 pub mod sim_bridge;
 pub mod ui;
@@ -16,12 +18,14 @@ use bevy::window::{PresentMode, WindowResolution};
 
 use assets_loader::{resolve_assets_dir, AssetLoaderPlugin, AssetManifest, ResolvedAssets};
 use camera::CameraRigPlugin;
+use cockpit::HeroCockpitPlugin;
 use crash_fx::CrashFxPlugin;
 use culling::CullingPlugin;
 use fx::DynamicFxPlugin;
 use i18n::I18nPlugin;
 use materials::DynamicMaterialsPlugin;
 use rendering::RenderingPlugin;
+use session::SessionPlugin;
 use settings::{SettingsPlugin, UserSettingsResource};
 use sim_bridge::SimBridgePlugin;
 use ui::UiPlugin;
@@ -30,9 +34,14 @@ use ui::UiPlugin;
 pub enum AppState {
     #[default]
     Home,
+    QuickRaceSetup,
+    PreRaceStrategy,
+    CareerCreator,
+    CareerHub,
+    WeekendHub,
     Racing,
     Paused,
-    CareerStub,
+    RaceResults,
 }
 
 pub fn build_app() -> App {
@@ -75,11 +84,13 @@ pub fn build_app() -> App {
         AssetLoaderPlugin,
         SettingsPlugin,
         I18nPlugin,
+        SessionPlugin,
         SimBridgePlugin,
         DynamicMaterialsPlugin,
         RenderingPlugin,
         CullingPlugin,
         CameraRigPlugin,
+        HeroCockpitPlugin,
         DynamicFxPlugin,
         CrashFxPlugin,
         UiPlugin,

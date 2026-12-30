@@ -80,6 +80,13 @@ impl LanguageCode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MirrorMode {
+    #[default]
+    Stylized,
+    RealtimeLowRes,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GraphicsSettings {
@@ -94,6 +101,8 @@ pub struct GraphicsSettings {
     pub frame_rate_cap: FrameRateCap,
     pub vsync: bool,
     pub halo_pillar_transparent: bool,
+    #[serde(default)]
+    pub mirror_reflections: MirrorMode,
 }
 
 impl Default for GraphicsSettings {
@@ -110,11 +119,21 @@ impl Default for GraphicsSettings {
             frame_rate_cap: FrameRateCap::Fps60,
             vsync: true,
             halo_pillar_transparent: true,
+            mirror_reflections: MirrorMode::Stylized,
         }
     }
 }
 
 impl GraphicsSettings {
+    pub const fn default_mirror_mode_for_preset(preset: GraphicsPreset) -> MirrorMode {
+        match preset {
+            GraphicsPreset::High => MirrorMode::RealtimeLowRes,
+            GraphicsPreset::Low | GraphicsPreset::Medium | GraphicsPreset::Custom => {
+                MirrorMode::Stylized
+            }
+        }
+    }
+
     pub fn apply_preset(&mut self, preset: GraphicsPreset) {
         self.preset = preset;
         match preset {
@@ -125,6 +144,7 @@ impl GraphicsSettings {
                 self.shadow_quality = ShadowQuality::Off;
                 self.bloom = false;
                 self.anti_aliasing = AntiAliasingMode::Off;
+                self.mirror_reflections = MirrorMode::Stylized;
             }
             GraphicsPreset::Medium => {
                 self.render_scale = 0.80;
@@ -133,6 +153,7 @@ impl GraphicsSettings {
                 self.shadow_quality = ShadowQuality::Low;
                 self.bloom = true;
                 self.anti_aliasing = AntiAliasingMode::Fxaa;
+                self.mirror_reflections = MirrorMode::Stylized;
             }
             GraphicsPreset::High => {
                 self.render_scale = 1.00;
@@ -141,10 +162,15 @@ impl GraphicsSettings {
                 self.shadow_quality = ShadowQuality::High;
                 self.bloom = true;
                 self.anti_aliasing = AntiAliasingMode::Msaa4x;
+                self.mirror_reflections = MirrorMode::RealtimeLowRes;
             }
             GraphicsPreset::Custom => {}
         }
     }
+}
+
+fn default_radio_vol() -> f32 {
+    0.95
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -153,6 +179,8 @@ pub struct SoundSettings {
     pub master_volume: f32,
     pub engine_race_sfx: f32,
     pub commentator_tts: f32,
+    #[serde(default = "default_radio_vol")]
+    pub team_radio_tts: f32,
     pub crowd_weather_ambient: f32,
     pub ui_sfx: f32,
     pub muted: bool,
@@ -164,6 +192,7 @@ impl Default for SoundSettings {
             master_volume: 0.80,
             engine_race_sfx: 0.85,
             commentator_tts: 0.90,
+            team_radio_tts: default_radio_vol(),
             crowd_weather_ambient: 0.65,
             ui_sfx: 0.75,
             muted: false,
@@ -217,6 +246,8 @@ impl UserSettings {
         self.sounds.master_volume = clamp_finite(self.sounds.master_volume, 0.0, 1.0, 0.80);
         self.sounds.engine_race_sfx = clamp_finite(self.sounds.engine_race_sfx, 0.0, 1.0, 0.85);
         self.sounds.commentator_tts = clamp_finite(self.sounds.commentator_tts, 0.0, 1.0, 0.90);
+        self.sounds.team_radio_tts =
+            clamp_finite(self.sounds.team_radio_tts, 0.0, 1.0, default_radio_vol());
         self.sounds.crowd_weather_ambient =
             clamp_finite(self.sounds.crowd_weather_ambient, 0.0, 1.0, 0.65);
         self.sounds.ui_sfx = clamp_finite(self.sounds.ui_sfx, 0.0, 1.0, 0.75);

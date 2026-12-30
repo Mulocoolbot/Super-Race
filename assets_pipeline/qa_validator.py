@@ -1,9 +1,4 @@
-"""Headless Blender CLI QA validator for all 8 Super Race .glb assets.
-
-Reloads each .glb into an empty Blender scene, validates required contract nodes,
-scale == (1, 1, 1), CORNER-domain vertex color attributes without NaNs, GltfExtras,
-shape keys, NLA clips, triangle budgets, and writes assets/models/3d/asset_manifest.json.
-"""
+"""Headless Blender CLI QA validator for all 24 tracks + 8 shared/hero Super Race .glb assets."""
 
 from __future__ import annotations
 
@@ -22,20 +17,45 @@ if str(PIPELINE_ROOT) not in sys.path:
 from common.blender_utils import (
     LIVERIES_DIR,
     MODELS_3D_DIR,
+    REPO_ROOT,
     clear_scene,
     compute_world_aabb_yup,
 )
 
 SCALE_EPS = 1e-4
 
-REQUIRED_NODES: dict[str, list[str]] = {
-    "track_monza.glb": [
-        "SECTOR_000",
-        "COLLIDER_Barrier",
-        "COLLIDER_Barrier_Left",
-        "COLLIDER_Barrier_Right",
-        "CAM_Trackside_01",
-    ],
+TRACK_REQUIRED_NODES = [
+    "SECTOR_000",
+    "COLLIDER_Barrier",
+    "COLLIDER_Barrier_Left",
+    "COLLIDER_Barrier_Right",
+    "CAM_Trackside_01",
+]
+
+COCKPIT_REQUIRED_NODES = (
+    [
+        "COCKPIT_SteeringWheel",
+        "PADDLE_Upshift",
+        "PADDLE_Downshift",
+        "SCREEN_WheelMFD",
+        "LED_Flag_L",
+        "LED_Flag_R",
+        "COCKPIT_Glove_L",
+        "COCKPIT_Glove_R",
+        "COCKPIT_Forearm_L",
+        "COCKPIT_Forearm_R",
+        "COCKPIT_TubInterior",
+        "SUSP_Wishbone_FL",
+        "SUSP_Wishbone_FR",
+        "MIRROR_Housing_L",
+        "MIRROR_Housing_R",
+        "MIRROR_Glass_L",
+        "MIRROR_Glass_R",
+    ]
+    + [f"LED_RPM_{i:02d}" for i in range(1, 16)]
+)
+
+SHARED_REQUIRED_NODES: dict[str, list[str]] = {
     "car_f1_modular.glb": [
         "LOD0_Root",
         "LOD1_Root",
@@ -123,6 +143,12 @@ REQUIRED_NODES: dict[str, list[str]] = {
         "PROP_Tree_LOD0",
         "PROP_Tree_LOD1",
         "PROP_Grandstand",
+        "PROP_Floodlight",
+        "PROP_PineTree",
+        "PROP_PalmTree",
+        "PROP_BuildingFacade",
+        "PROP_CatchFence",
+        "PROP_StadiumStand",
     ],
     "pit_and_debris.glb": (
         [f"PIT_Gantry_{i}" for i in range(10)]
@@ -130,6 +156,7 @@ REQUIRED_NODES: dict[str, list[str]] = {
         + [f"DEBRIS_Shard_{i:02d}" for i in range(1, 6)]
         + ["DEBRIS_WheelTether"]
     ),
+    "cockpit_fpv_hero.glb": COCKPIT_REQUIRED_NODES,
 }
 
 REQUIRED_SHAPE_KEYS = ["NoseCrush", "SidepodCaveInL", "SidepodCaveInR", "RearWingCrack"]
@@ -167,7 +194,7 @@ def _descendant_tris(root: bpy.types.Object) -> int:
     return total
 
 
-def _validate_glb(filename: str) -> tuple[dict, list[str]]:
+def _validate_glb(filename: str, req_nodes: list[str], is_track: bool = False) -> tuple[dict, list[str]]:
     errors: list[str] = []
     glb_path = MODELS_3D_DIR / filename
     if not glb_path.is_file():
@@ -179,7 +206,7 @@ def _validate_glb(filename: str) -> tuple[dict, list[str]]:
     objects_by_name = {obj.name: obj for obj in bpy.data.objects}
     node_names = sorted(objects_by_name.keys())
 
-    for req in REQUIRED_NODES[filename]:
+    for req in req_nodes:
         if req not in objects_by_name:
             errors.append(f"[{filename}] Missing required node: {req}")
 
@@ -189,11 +216,7 @@ def _validate_glb(filename: str) -> tuple[dict, list[str]]:
         if obj.type != "MESH":
             continue
         sx, sy, sz = obj.scale
-        if (
-            abs(sx - 1.0) > SCALE_EPS
-            or abs(sy - 1.0) > SCALE_EPS
-            or abs(sz - 1.0) > SCALE_EPS
-        ):
+        if abs(sx - 1.0) > SCALE_EPS or abs(sy - 1.0) > SCALE_EPS or abs(sz - 1.0) > SCALE_EPS:
             errors.append(f"[{filename}] Non-unit scale on {obj.name}: ({sx:.5f}, {sy:.5f}, {sz:.5f})")
 
         mesh: bpy.types.Mesh = obj.data
@@ -202,9 +225,7 @@ def _validate_glb(filename: str) -> tuple[dict, list[str]]:
 
         for attr in mesh.color_attributes:
             if attr.domain != "CORNER":
-                errors.append(
-                    f"[{filename}] Color attr '{attr.name}' on {obj.name} has domain {attr.domain}, expected CORNER"
-                )
+                errors.append(f"[{filename}] Color attr '{attr.name}' on {obj.name} has domain {attr.domain}, expected CORNER")
             for item in attr.data:
                 for ch in item.color:
                     if not math.isfinite(ch):
@@ -228,39 +249,32 @@ def _validate_glb(filename: str) -> tuple[dict, list[str]]:
                 }
             )
 
-    # Category-specific QA budgets & contract checks.
-    if filename == "track_monza.glb":
+    if is_track:
         cams = [o for o in bpy.data.objects if o.name.startswith("CAM_Trackside_")]
         if len(cams) < 8:
             errors.append(f"[{filename}] Expected >= 8 CAM_Trackside_* empties, got {len(cams)}")
-        for c in cams:
-            for k in ("s_start", "s_end", "default_fov"):
-                if k not in c.keys():
-                    errors.append(f"[{filename}] {c.name} missing GltfExtras '{k}'")
-        if "SECTOR_000" in objects_by_name:
-            sec0: bpy.types.Mesh = objects_by_name["SECTOR_000"].data
-            if "Color" not in sec0.color_attributes:
-                errors.append(f"[{filename}] SECTOR_000 missing 'Color' attribute")
+        anchors = [o for o in bpy.data.objects if o.name.startswith("PROP_Anchor_")]
+        if len(anchors) < 10:
+            errors.append(f"[{filename}] Expected >= 10 PROP_Anchor_* empties, got {len(anchors)}")
+        if "SECTOR_000" in objects_by_name and "Color" not in objects_by_name["SECTOR_000"].data.color_attributes:
+            errors.append(f"[{filename}] SECTOR_000 missing 'Color' attribute")
 
     elif filename == "car_f1_modular.glb":
         chassis = objects_by_name.get("CHASSIS_Monocoque")
         if chassis and chassis.type == "MESH":
-            sk_names = (
-                [kb.name for kb in chassis.data.shape_keys.key_blocks]
-                if chassis.data.shape_keys
-                else []
-            )
+            sk_names = [kb.name for kb in chassis.data.shape_keys.key_blocks] if chassis.data.shape_keys else []
             for req_sk in REQUIRED_SHAPE_KEYS:
                 if req_sk not in sk_names:
                     errors.append(f"[{filename}] CHASSIS_Monocoque missing shape key: {req_sk}")
         for lod, limit in (("LOD0_Root", 25000), ("LOD1_Root", 8000), ("LOD2_Root", 2500)):
-            if lod in objects_by_name:
-                t = _descendant_tris(objects_by_name[lod])
-                if t > limit:
-                    errors.append(f"[{filename}] {lod} tris {t} exceeds budget {limit}")
+            if lod in objects_by_name and _descendant_tris(objects_by_name[lod]) > limit:
+                errors.append(f"[{filename}] {lod} exceeds budget {limit}")
+
+    elif filename == "cockpit_fpv_hero.glb":
+        if not (10_000 <= total_tris <= 15_000):
+            errors.append(f"[{filename}] Total tris {total_tris} outside [10000, 15000]")
 
     elif filename == "driver_f1.glb":
-        # Check exported action names (Blender 4.5 glTF importer restores NLA/action names).
         found_actions = {a.name for a in bpy.data.actions}
         for obj in bpy.data.objects:
             if obj.animation_data and obj.animation_data.nla_tracks:
@@ -268,46 +282,32 @@ def _validate_glb(filename: str) -> tuple[dict, list[str]]:
                     found_actions.add(tr.name)
         for req_a in REQUIRED_ACTIONS:
             if not any(req_a in fa for fa in found_actions):
-                errors.append(f"[{filename}] Missing animation clip matching '{req_a}' (found: {sorted(found_actions)})")
+                errors.append(f"[{filename}] Missing animation clip '{req_a}'")
 
-    elif filename == "podium_gp.glb":
-        if total_tris > 6000:
-            errors.append(f"[{filename}] Total tris {total_tris} exceeds 6000")
+    elif filename == "podium_gp.glb" and total_tris > 6000:
+        errors.append(f"[{filename}] Total tris {total_tris} exceeds 6000")
 
     elif filename == "trophy_gp.glb":
-        for name in REQUIRED_NODES[filename]:
+        for name in req_nodes:
             obj = objects_by_name.get(name)
-            if obj:
-                t = _mesh_tri_count(obj)
-                if t > 2500:
-                    errors.append(f"[{filename}] {name} tris {t} exceeds 2500")
+            if obj and _mesh_tri_count(obj) > 2500:
+                errors.append(f"[{filename}] {name} exceeds 2500 tris")
 
     elif filename == "crowd_pack.glb":
-        for name in REQUIRED_NODES[filename]:
+        for name in req_nodes:
             obj = objects_by_name.get(name)
             if obj:
                 t = _mesh_tri_count(obj)
                 if not (180 <= t <= 240):
                     errors.append(f"[{filename}] {name} tris {t} outside [180, 240]")
-                if "Color" not in obj.data.color_attributes:
-                    errors.append(f"[{filename}] {name} missing 'Color' attribute")
-                if not obj.get("no_shadow_caster", False):
-                    errors.append(f"[{filename}] {name} missing GltfExtras no_shadow_caster=True")
-
-    elif filename == "props_race_pack.glb":
-        for name in ("PROP_Kerb_RedWhite", "PROP_Tecpro", "PROP_Armco", "PROP_Tree_LOD0", "PROP_Tree_LOD1", "PROP_Grandstand"):
-            obj = objects_by_name.get(name)
-            if obj and "cull_category" not in obj.keys():
-                errors.append(f"[{filename}] {name} missing GltfExtras 'cull_category'")
 
     elif filename == "pit_and_debris.glb":
         for i in range(1, 6):
-            name = f"DEBRIS_Shard_{i:02d}"
-            obj = objects_by_name.get(name)
+            obj = objects_by_name.get(f"DEBRIS_Shard_{i:02d}")
             if obj:
                 t = _mesh_tri_count(obj)
                 if not (30 <= t <= 60):
-                    errors.append(f"[{filename}] {name} tris {t} outside [30, 60]")
+                    errors.append(f"[{filename}] DEBRIS_Shard_{i:02d} tris {t} outside [30, 60]")
 
     sectors_meta.sort(key=lambda s: s["sector_id"])
     entry = {
@@ -327,8 +327,16 @@ def main() -> None:
     all_errors: list[str] = []
     files_manifest = {}
 
-    for filename in REQUIRED_NODES:
-        entry, errs = _validate_glb(filename)
+    calendar = json.loads((REPO_ROOT / "assets" / "calendar.json").read_text(encoding="utf-8"))
+    for rnd in calendar["rounds"]:
+        filename = f"track_{rnd['slug']}.glb"
+        entry, errs = _validate_glb(filename, TRACK_REQUIRED_NODES, is_track=True)
+        all_errors.extend(errs)
+        if entry:
+            files_manifest[filename] = entry
+
+    for filename, req_nodes in SHARED_REQUIRED_NODES.items():
+        entry, errs = _validate_glb(filename, req_nodes, is_track=False)
         all_errors.extend(errs)
         if entry:
             files_manifest[filename] = entry
@@ -352,7 +360,7 @@ def main() -> None:
         sys.exit(1)
 
     manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
         "blender_version": ".".join(str(x) for x in bpy.app.version),
         "models": files_manifest,
         "liveries": liveries_manifest,

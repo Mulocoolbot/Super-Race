@@ -66,8 +66,19 @@ pub fn load_settings_from_path(path: &Path) -> UserSettings {
         }
     };
 
+    let has_mirror_field = serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .and_then(|v| v.get("graphics")?.get("mirror_reflections").cloned())
+        .is_some();
+
     match serde_json::from_str::<UserSettings>(raw) {
         Ok(mut parsed) => {
+            if !has_mirror_field {
+                parsed.graphics.mirror_reflections =
+                    super::schema::GraphicsSettings::default_mirror_mode_for_preset(
+                        parsed.graphics.preset,
+                    );
+            }
             parsed.sanitize();
             parsed
         }
